@@ -586,51 +586,50 @@ sequenceDiagram
 
 ---
 
-## 15. End-to-End Sequence Diagram
+## 15. End-to-End Sequence Diagram (Cloud Production Architecture)
 
 ```
-+---------------+           +---------------+           +-----------------+          +-------------------+
-|    BUILDER    |           |    BROWSER    |           | DEMODATA CONTEXT|          |STORAGE & INDEXEDDB|
-+---------------+           +---------------+           +-----------------+          +-------------------+
++---------------+           +---------------+           +-----------------+          +---------------------+
+|    BUILDER    |           |    BROWSER    |           |  EXPRESS 5 API  |          |  TIDB CLOUD (MYSQL) |
++---------------+           +---------------+           +-----------------+          +---------------------+
         |                           |                            |                             |
-        |--- 1. Submit Product ---->|                            |                             |
-        |                           |--- addProduct(payload) --->|                             |
-        |                           |                            |--- setItem('products') ---->|
-        |                           |                            |--- saveMedia(IndexedDB) --->|
-        |                           |<-- return created product -|                             |
-        |<-- Redirect /products/:id |                            |                             |
+        |--- 1. Upload Media ------>|                            |                             |
+        |                           |--- POST /api/media ------->|--- INSERT media_files ----->|
+        |                           |<-- /api/media/:id ---------|                             |
+        |--- 2. Submit Product ---->|                            |                             |
+        |                           |--- POST /api/products ---->|--- INSERT products & steps->|
+        |<-- Redirect /products/:id |<-- 201 Created ------------|                             |
         |                           |                            |                             |
 +---------------+                   |                            |                             |
 |    TESTER     |                   |                            |                             |
 +---------------+                   |                            |                             |
         |                           |                            |                             |
-        |--- 2. Visit /explore ---->|                            |                             |
-        |                           |-- getRecommendedProducts ->|                             |
-        |<-- Display Matched Cards -|   (+1 pt per match reason) |                             |
+        |--- 3. Visit /explore ---->|                            |                             |
+        |                           |--- GET /api/products ----->|--- SELECT (URL masked) ---->|
+        |<-- Display Matched Cards -|<-- Scored recommendations ---|                             |
         |                           |                            |                             |
-        |--- 3. View & Enroll ----->|                            |                             |
-        |                           |-- recordProductView(id) -->|--- setItem('views') ------->|
-        |                           |-- enrollInProduct(id) ---->|--- setItem('enrollments') ->|
-        |                           |                            |    (key: "email:productId") |
-        |<-- Reveal Prototype URL --|                            |                             |
+        |--- 4. View & Enroll ----->|                            |                             |
+        |                           |--- POST /view ------------>|--- UPDATE views_count ----->|
+        |                           |--- POST /:slug/enroll ---->|--- FOR UPDATE TXN INSERT -->|
+        |<-- Reveal Prototype URL --|<-- 201 + productUrl -------|--- Dispatch notification --->|
         |                           |                            |                             |
-        |--- 4. Submit Feedback --->|                            |                             |
-        |    (6 categories, exp)    |--- addFeedback() --------->|--- setItem('feedback') ---->|
-        |                           |                            |                             |
+        |--- 5. Submit Feedback --->|                            |                             |
+        |    (Category, exp, likes) |--- POST /:slug/feedback -->|--- INSERT product_feedback ->|
+        |                           |<-- 201 Created ------------|--- Notify Builder ----------->|
         |                           |                            |                             |
 +---------------+                   |                            |                             |
 |    BUILDER    |                   |                            |                             |
 +---------------+                   |                            |                             |
         |                           |                            |                             |
-        |--- 5. Review & Reply ---->|                            |                             |
-        |    (Single editable reply)|--- replyToFeedback() ----->|--- setItem('feedback') ---->|
-        |    Mark Helpful           |--- toggleHelpful() ------->|--- setItem('feedback') ---->|
+        |--- 6. Review & Reply ---->|                            |                             |
+        |    Reply & Mark Helpful   |--- POST /feedback/:id/reply|--- UPDATE builder_reply ---->|
+        |                           |--- PATCH /:id/helpful ---->|--- SET is_helpful = TRUE -->|
         |                           |                            |                             |
 +---------------+                   |                            |                             |
 |    TESTER     |                   |                            |                             |
 +---------------+                   |                            |                             |
         |                           |                            |                             |
-        |--- 6. View Activity ----->|                            |                             |
-        |<-- See +1 Recognition Pt -|--- derive points from fb --|                             |
+        |--- 7. View Activity ----->|                            |                             |
+        |<-- See +1 Recognition Pt -|<-- GET /api/feedback/me ---|--- SELECT helpfulCount ----->|
         |                           |                            |                             |
 ```

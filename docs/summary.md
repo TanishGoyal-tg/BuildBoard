@@ -157,13 +157,13 @@ The previous iteration (`BuildBoard-Landing-Full`) was a single-page marketing c
 | **Motion** | `motion/react` | 3D spring tilt, layout animations, exit transitions, gestures |
 | **State Management** | Redux Toolkit (`@reduxjs/toolkit ^2.13.0`, `react-redux ^9.3.1`) | Sliced state domains (`products`, `problems`, `feedback`, `enrollments`, `notifications`, `profiles`, `ui`), memoized `createSelector` hooks, `createAsyncThunk` API actions, and `DemoDataContext` compatibility facade |
 | **Provider Hierarchy** | Nested Provider Chain | `Provider (Redux) > BrowserRouter > ThemeProvider > AuthProvider > DemoDataProvider` |
-| **Client Storage** | LocalStorage + IndexedDB | 9 persistent LocalStorage namespaces + IndexedDB media storage (`buildboard_media_db`) |
+| **Media & Client Storage** | Native TiDB Media + Browser Preferences | Binary screenshots (`<=10 MB`) persisted in TiDB `media_files` (`MEDIUMBLOB`) via `/api/media`; browser stores theme & lightweight UI preferences |
 | **Client Authentication** | Firebase Web SDK (`firebase ^13.1.0`) | 1-Click Google OAuth (`signInWithPopup`), Email/Password with mandatory verification, and persistent sessions |
-| **Backend API** | Node.js (>=22) + Express 5 | REST API (`:3001`) with Helmet security headers, CORS origin protection, and health check |
+| **Backend API** | Node.js (>=22) + Express 5 | REST API (`:3001` / Render) with Helmet security headers, strict HTTPS/CORS origin whitelisting, and read/mutation rate limiters |
 | **Server Authentication** | Firebase Admin (`firebase-admin ^13.5.0`) | Cryptographic verification of Firebase ID tokens, claims validation, and revocation checks |
-| **Database** | MySQL 8 (`mysql2/promise`) | Relational persistence with connection pooling; `users` table synchronized via Firebase UID |
-| **Components** | 12 component files in `src/components/` | Modular component inventory (including standalone building blocks) |
-| **Automated Tests** | Syntax & Lint Checks | ESLint 10 + Node `--check` syntax verification suites |
+| **Database** | TiDB Cloud / MySQL 8 (`mysql2/promise`) | 15 normalized relational tables across 10 tracked migrations with ACID transactions and row-level locking |
+| **Components** | Modular UI component suite | Reusable components across `frontend/src/components/` (`Navbar`, `Footer`, `ProductCard`, etc.) |
+| **Automated Tests** | Unit, Integration & Lint Suites | Node `--test` security/validation/migration test suites + ESLint 10 + `vite build` verification |
 
 ---
 
@@ -181,22 +181,21 @@ The previous iteration (`BuildBoard-Landing-Full`) was a single-page marketing c
 
 ---
 
-## 7. Current State & Next Milestones
+## 7. Current State & Completed Milestones
 
 ### Current State
-BuildBoard is currently operating in a **hybrid architecture phase**:
-- **Authentication & User Identity**: Fully migrated to production cloud infrastructure. User accounts, secure password hashing, and email verification are managed via **Firebase Authentication**. An **Express 5 API** cryptographically verifies Firebase ID tokens and maintains synchronized user records in **MySQL** keyed by the immutable `firebase_uid`.
-- **User Profile Persistence (Milestone 1 — Shipped)**: `user_profiles` table implemented in MySQL (`user_id` FK to `users`, `profile_data JSON`). Dedicated authenticated endpoints (`GET /api/profiles/me` and `PUT /api/profiles/me`) validate and persist profile data. The frontend client (`DemoDataContext.jsx` and `ProfileSetupPage.jsx`) automatically fetches cloud profiles, pre-fills from local demo profiles without overwriting server data, and persists changes directly to MySQL.
-- **Product Listings Persistence (Milestone 2 — Shipped)**: Normalized `products`, `product_target_criteria`, and `product_test_steps` tables implemented in MySQL. Full CRUD and pause/resume routes (`/api/products`) with `optionalAuth` and `requireAuth`. Strictly masks `product_url` in public catalog and unlocks it for verified product owners. Fully verified in MySQL and UI.
-- **Enrollments & Gated Prototype Access (Milestone 3 — Shipped)**: `product_enrollments` table deployed with unique composite keys `(user_id, product_id)`. Enrollment endpoints (`POST/DELETE /api/products/:slugOrId/enroll`, `GET /api/enrollments/me`) enforce owner exclusion, paused enrollment gating, and unmask `productUrl` strictly for verified enrolled testers. Frontend synchronizes active tester enrollments and prevents cross-account state bleeding.
-- **Structured Feedback & Maker Replies (Milestone 4 — Shipped & Ready for Verification)**: `product_feedback` table authored in MySQL (`product_id`, `user_id`, `category`, `experience`, `likes`, `is_helpful`, `helpful_marked_at`, `builder_reply` JSON). Authenticated endpoints (`POST /api/products/:slugOrId/feedback`, `GET /api/products/:slugOrId/feedback`, `GET /api/feedback/me`, `POST /api/feedback/:id/reply`, `PATCH /api/feedback/:id/helpful`) enforce tester enrollment, block owner self-feedback, record structured critiques, allow makers to reply and award +1 recognition points, and sync tester activity across accounts and devices.
-- **Problem Forum (Milestone 5 — Next)**: Problems forum currently continues to execute via client-side storage (`localStorage` and `IndexedDB`) before being migrated in the next milestone.
+BuildBoard operates as a **full-stack cloud application** deployed on **Vercel** (Frontend), **Render** (Express 5 API), and **TiDB Cloud** (MySQL 8-compatible serverless database):
+- **Authentication & User Identity**: Account credentials, Google OAuth, and email verification are managed via **Firebase Authentication**. The **Express 5 API** verifies Firebase ID tokens via Firebase Admin SDK and maps `firebase_uid` to internal `users.id` records.
+- **User Profile Persistence (Milestone 1 — Shipped)**: `user_profiles` stores normalized JSON attributes including enforced unique handles (`/api/profiles/check-username`, `/api/profiles/me`, `/api/profiles/u/:username`).
+- **Product Listings Persistence (Milestone 2 — Shipped)**: Normalized `products`, `product_target_criteria`, and `product_test_steps` tables drive `/api/products`, supporting full CRUD, pause/resume controls, atomic deletion of child records, and `views_count` tracking (`008_views_count.sql`).
+- **Enrollments & Gated Prototype Access (Milestone 3 — Shipped)**: `product_enrollments` (`UNIQUE(user_id, product_id)`) enforces owner exclusion, pause state, and `enrollment_limit` quotas (`009_enrollment_limit.sql`) inside `START TRANSACTION` with `FOR UPDATE` row-level locks.
+- **Structured Feedback & Maker Replies (Milestone 4 — Shipped)**: `product_feedback` (`005_feedback.sql`, with `helpful_marked_at DATETIME DEFAULT NULL`) powers categorized critiques, maker JSON replies (`/api/feedback/:id/reply`), and helpfulness recognition points (`/api/feedback/:id/helpful`).
+- **Pre-Code Problem Hub & Notifications (Milestone 5 — Shipped)**: Normalized `problems`, `problem_target_criteria`, `problem_validations`, `problem_tester_signups`, `problem_comments` (nested self-referencing hierarchy), `problem_solutions` (`006_problems.sql`), and `notifications` (`007_notifications.sql`) run natively in TiDB/MySQL.
+- **Native Database Media Storage & Security Hardening (Milestone 6 — Shipped)**:
+  - Replaced browser IndexedDB & Firebase Cloud Storage billing dependencies with native relational `MEDIUMBLOB` binary storage (`010_media_files.sql`, `/api/media`).
+  - Removed sample mock seed products on startup via `purgeSampleData.js`, hardened production HTTPS/CORS origin validation, and configured separate read vs. mutation `express-rate-limit` tiers (skipping `GET`/`HEAD`/`OPTIONS` preflights on mutation endpoints).
 
-### Next Roadmap Milestones
-1. **Milestone 4 — Feedback and Builder Replies (Verification Phase)**:
-   - Execute `005_feedback.sql` migration in TablePlus.
-   - Verify cross-account feedback flow: Account B submits feedback on Account A's prototype `DevPulse`; Account A reviews and awards helpful recognition; Account B sees +1 point in Tester Activity.
-2. **Milestone 5 — Pre-Build Validation & Problem Hub**:
-   - Persist problem listings, nested Reddit-style comments, and validation upvotes in MySQL.
-3. **Milestone 6 — Frontend Full Data Migration & Cleanup**:
-   - Decommission remaining local storage demo stores and transition fully to MySQL cloud operations.
+### Next Focus Areas
+1. **End-to-End Automated CI Coverage**: Expand integration test coverage against ephemeral MySQL/TiDB containers for `/api/media`, `/api/problems`, and concurrent enrollment locks.
+2. **Developer Tooling Integrations**: Optional GitHub release/PR webhook sync for iterative prototype changelogs.
+3. **Community Discovery**: Enhanced match-score surfacing across public builder and tester profiles (`/u/:username`).

@@ -23,7 +23,7 @@ BuildBoard is a specialized peer-testing and product-critique network designed f
 ### Core System Philosophy
 - **High-Signal Feedback over Upvotes**: The architecture rejects vanity counters and leaderboard algorithms in favor of a closed-loop testing protocol.
 - **Explainable Matching**: Instead of non-deterministic AI agents, the platform employs deterministic tag and attribute vector matching with transparent scoring reasons.
-- **Client-Side Prototype Isolation**: The current iteration functions as an autonomous, zero-dependency client application executing entirely inside the browser environment, persisting state to `Window.localStorage`.
+- **Server-Backed Cloud Persistence**: All domain state (users, profiles, products, enrollments, feedback, problems, comments, notifications, and binary image media) is persisted server-side in TiDB Cloud (MySQL 8-compatible) behind a hardened Express 5 REST API.
 
 ---
 
@@ -68,17 +68,17 @@ BuildBoard follows a **Modular Three-Tier Client Architecture with Redux Toolkit
 +---------------------------------------+     +---------------------------------------+
 |        CLIENT PERSISTENCE LAYER       |     |         BACKEND API & DATABASE        |
 |                                       |     |                                       |
-|   Browser Storage (Client Sandbox):   |     |   Node.js / Express 5 API (:3001):    |
-|   - IndexedDB (buildboard_media_db)   |     |   - Helmet security headers & CORS    |
-|     for local screenshots & media     |     |   - Firebase Admin token verification |
-|   - LocalStorage fallback caches      |     |   - Products, problems, feedback,     |
-|                                       |     |     enrollments, notifications routes |
+|   Browser Local State:                |     |   Node.js / Express 5 API (:3001):    |
+|   - UI theme & dismissal preferences  |     |   - Helmet, strict CORS & rate limits |
+|   - Firebase Auth session persistence |     |   - Firebase Admin token verification |
+|   - Redux Toolkit normalized cache    |     |   - Products, problems, feedback,     |
+|                                       |     |     enrollments, notifications, media |
 |                                       |     |                                       |
-|                                       |     |   MySQL 8 Database (buildboard):      |
+|                                       |     |   TiDB Cloud / MySQL 8 (15 tables):   |
 |                                       |     |   - users & user_profiles tables      |
-|                                       |     |   - products & product_enrollments    |
-|                                       |     |   - product_feedback & notifications  |
-|                                       |     |   - community_problems tables         |
+|                                       |     |   - products, criteria, steps, media  |
+|                                       |     |   - enrollments & product_feedback    |
+|                                       |     |   - problems, comments & solutions    |
 +---------------------------------------+     +---------------------------------------+
 ```
 
@@ -267,7 +267,7 @@ BuildBoard renders `<Navbar />` and `<Footer />` inside each individual page com
                                   │    ├── FeedbackThreadFeed (Single editable reply per note)
                                   │    └── <Footer />
                                   │
-                                  ├── <SubmitProductPage> (Multi-step listing builder with IndexedDB media)
+                                  ├── <SubmitProductPage> (Multi-step listing builder with /api/media upload)
                                   ├── <BuilderDashboardPage> (Metrics: Views, Enrolled, Feedback)
                                   ├── <TesterActivityPage> (Active enrollments, Recognition)
                                   ├── <ProfileSetupPage> (Role, Industry, Tech tag selectors)
@@ -307,11 +307,15 @@ $$E(P, U) = \begin{cases}
 
 ## 6. Security Architecture & Threat Model
 
-### Current Hybrid Prototype Security Posture
+### Production Security Posture
 1. **Production Authentication Implemented**: Authentication is handled by Firebase Authentication. User credentials, salted password hashes, and email verification tokens never hit our application server. The frontend client exchanges Firebase ID tokens with the Express API over `Authorization: Bearer <token>`.
 2. **Server-Side Token Verification (`requireAuth.js`)**: The backend utilizes `firebase-admin/auth` with `verifyIdToken(token, true)` to verify cryptographic signature, expiration, and revocation status. Accounts with unverified emails (`email_verified = false`) are rejected with `403 Forbidden`.
-3. **HTTP Hardening**: The Express server implements `helmet()` for secure HTTP headers, strict origin-filtered `cors()`, and payload size limits (`32kb`).
-4. **Client-Side Domain Storage (Temporary)**: In the current milestone, product listings, checklists, and reviews remain in browser `localStorage`/`IndexedDB` demo data. Server-enforced URL masking will occur during the upcoming domain data migration.
+3. **HTTP, CORS & Rate-Limit Hardening (`server.js`)**:
+   - Configures `helmet()` with `crossOriginResourcePolicy: { policy: 'cross-origin' }` for `/api/media/:id` rendering.
+   - Enforces strict production CORS origin validation (mandatory HTTPS, rejects wildcard `*`, localhost, and non-443 ports in production).
+   - Protects endpoints with tiered `express-rate-limit` policies: `standardLimiter` (300 req / 15 min), `authLimiter` (40 req / 15 min), `viewLimiter` (120 req / 15 min), and `mutationLimiter` (300 writes / 15 min; explicitly skips `GET`, `HEAD`, and `OPTIONS` preflights).
+   - Caps JSON request payloads at `32kb` globally and raw binary uploads on `/api/media` at `10mb`.
+4. **Server-Enforced Enrollment Gate & Atomic Quotas**: `product_url` is strictly masked in catalog endpoints and unmasked only for verified creators or enrolled testers. Enrollment requests execute inside `START TRANSACTION` with `FOR UPDATE` row-level locks on `products` and `product_enrollments`.
 
 ### Production Security Model (Target Architecture)
 ```
@@ -339,142 +343,30 @@ $$E(P, U) = \begin{cases}
 
 ---
 
-## 7. Production Backend Migration Blueprint (MySQL + REST API)
+## 7. Production Relational Schema & REST API Reference
 
-> **Implementation Status**:
-> - **Step 1 (Users Table & Token Authentication)**: **Shipped** in `backend/schema.sql` and `backend/src/routes/auth.js`.
-> - **Step 2 (User Profiles Persistence)**: **Shipped** in `backend/schema.sql`, `backend/migrations/002_user_profiles.sql`, and `backend/src/routes/profiles.js`.
-> - Steps 3–9 below represent the migration target for domain models (products, feedback, enrollments, problems).
+> **Implementation Status**: All **15 relational tables** (`backend/schema.sql`, migrations `001_users.sql` through `010_media_files.sql`) and **all production API route modules** are **Shipped**. Full table-by-table column definitions and SQL use cases are documented in [`docs/BuildBoard_Database_Documentation.docx`](./BuildBoard_Database_Documentation.docx) and [`backend/schema.sql`](../backend/schema.sql).
 
-### MySQL Relational Database Schema DDL
-
-```sql
--- 1. Users Table (Shipped)
-CREATE TABLE IF NOT EXISTS users (
-  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  firebase_uid VARCHAR(128) NOT NULL,
-  email VARCHAR(320) NOT NULL,
-  email_verified BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_users_firebase_uid (firebase_uid),
-  UNIQUE KEY uq_users_email (email)
-) ENGINE=InnoDB;
-
--- 2. User Profiles Table (Shipped)
-CREATE TABLE IF NOT EXISTS user_profiles (
-  user_id BIGINT UNSIGNED NOT NULL,
-  profile_data JSON NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (user_id),
-  CONSTRAINT fk_user_profiles_user
-    FOREIGN KEY (user_id) REFERENCES users(id)
-    ON DELETE CASCADE
-) ENGINE=InnoDB;
-
--- 3. Products Table
-CREATE TABLE products (
-    id VARCHAR(36) PRIMARY KEY,
-    creator_id VARCHAR(36) NOT NULL,
-    name VARCHAR(150) NOT NULL,
-    tagline VARCHAR(255) NOT NULL,
-    description TEXT NOT NULL,
-    audience TEXT,
-    target_experience VARCHAR(50),
-    feedback_request TEXT NOT NULL,
-    product_url VARCHAR(500) NOT NULL,
-    github_url VARCHAR(500),
-    enrollment_paused BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (creator_id) REFERENCES users(id) ON DELETE RESTRICT
-);
-
--- 4. Product Target Criteria
-CREATE TABLE product_target_criteria (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    product_id VARCHAR(36) NOT NULL,
-    criteria_type ENUM('category', 'role', 'industry', 'technology') NOT NULL,
-    criteria_value VARCHAR(100) NOT NULL,
-    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-    INDEX idx_product_criteria (criteria_type, criteria_value)
-);
-
--- 5. Product Test Steps ("What to Try")
-CREATE TABLE product_test_steps (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    product_id VARCHAR(36) NOT NULL,
-    step_order INT NOT NULL,
-    instruction TEXT NOT NULL,
-    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
-);
-
--- 6. Enrollments Table (Unique constraint prevents double enrollments)
-CREATE TABLE enrollments (
-    id VARCHAR(36) PRIMARY KEY,
-    product_id VARCHAR(36) NOT NULL,
-    tester_id VARCHAR(36) NOT NULL,
-    enrolled_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-    FOREIGN KEY (tester_id) REFERENCES users(id) ON DELETE CASCADE,
-    UNIQUE KEY uq_tester_product (tester_id, product_id)
-);
-
--- 7. Feedback Submissions
-CREATE TABLE feedback (
-    id VARCHAR(36) PRIMARY KEY,
-    product_id VARCHAR(36) NOT NULL,
-    tester_id VARCHAR(36) NOT NULL,
-    category ENUM('Bug', 'UX / Usability', 'Feature Request', 'Performance', 'General') NOT NULL,
-    workflow TEXT NOT NULL,
-    outcome TEXT NOT NULL,
-    is_helpful BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-    FOREIGN KEY (tester_id) REFERENCES users(id) ON DELETE CASCADE
-);
-
--- 8. Builder Feedback Replies
-CREATE TABLE feedback_replies (
-    id VARCHAR(36) PRIMARY KEY,
-    feedback_id VARCHAR(36) NOT NULL,
-    author_id VARCHAR(36) NOT NULL,
-    reply_text TEXT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (feedback_id) REFERENCES feedback(id) ON DELETE CASCADE,
-    FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE CASCADE
-);
-
--- 9. Product Views Counter
-CREATE TABLE product_views (
-    product_id VARCHAR(36) PRIMARY KEY,
-    view_count BIGINT DEFAULT 0,
-    last_viewed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
-);
-```
-
----
-
-### REST API Endpoint Specification
+### REST API Endpoint Specification (Implemented)
 
 | Method | Endpoint | Access | Description | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/health` | Public | Database ping verification (`SELECT 1`) | **Shipped** |
+| `GET` | `/api/health`, `/api/health/live`, `/api/health/ready` | Public | Liveness & TiDB/MySQL readiness checks (`SELECT 1`) | **Shipped** |
 | `POST` | `/api/auth/me` | Bearer (Verified Email) | Idempotent user identity upsert by Firebase UID | **Shipped** |
-| `GET` | `/api/profiles/me` | Bearer (Verified Email) | Retrieves authenticated user profile & timestamp | **Shipped** |
-| `PUT` | `/api/profiles/me` | Bearer (Verified Email) | Validates & upserts user profile JSON in MySQL | **Shipped** |
-| `GET` | `/api/v1/products` | Public | Returns product catalog (without `product_url`) | Planned |
-| `GET` | `/api/v1/products/:id` | Public | Returns product details (masks `product_url` if not enrolled) | Planned |
-| `POST` | `/api/v1/products` | Builder | Creates new product listing | Planned |
-| `PATCH` | `/api/v1/products/:id/pause` | Owner | Toggles enrollment pause state | Planned |
-| `POST` | `/api/v1/products/:id/enroll` | Tester | Enrolls tester and reveals `product_url` | Planned |
-| `POST` | `/api/v1/products/:id/feedback`| Enrolled | Submits structured feedback | Planned |
-| `POST` | `/api/v1/feedback/:id/reply` | Owner | Adds builder response to feedback | Planned |
-| `PATCH` | `/api/v1/feedback/:id/helpful`| Owner | Toggles helpful mark (updates recognition) | Planned |
-| `GET` | `/api/v1/tester/activity` | Tester | Retrieves enrollments, reminders, and feedback history | Planned |
-| `GET` | `/api/v1/builder/dashboard` | Builder | Returns aggregate metrics (views, conversion rate) | Planned |
+| `GET` / `PUT` | `/api/profiles/me` | Bearer (Verified Email) | Retrieves or validates & updates user profile JSON | **Shipped** |
+| `GET` | `/api/profiles/check-username`, `/api/profiles/u/:username` | Auth / Public | Real-time username availability & public profile view | **Shipped** |
+| `GET` | `/api/products` | Public / Optional Auth | Returns product catalog (masks `product_url`) | **Shipped** |
+| `GET` | `/api/products/:slugOrId` | Public / Optional Auth | Returns detail view (unmasks `product_url` only if owner/enrolled) | **Shipped** |
+| `POST` / `PATCH` / `DELETE` | `/api/products` & `/api/products/:slugOrId` | Bearer (Owner) | Creates, updates/toggles pause, or atomically deletes product | **Shipped** |
+| `POST` | `/api/products/:slugOrId/view` | Public (Rate-limited) | Increments listing `views_count` | **Shipped** |
+| `POST` / `DELETE` | `/api/products/:slugOrId/enroll` | Bearer (Tester) | Atomic `FOR UPDATE` quota-checked enrollment & unenrollment | **Shipped** |
+| `GET` | `/api/enrollments/me` | Bearer (Tester) | Lists active prototype enrollments for current user | **Shipped** |
+| `GET` / `POST` | `/api/products/:slugOrId/feedback` | Public / Enrolled | Lists critiques or submits structured feedback | **Shipped** |
+| `GET` | `/api/feedback/me` | Bearer (Tester) | Retrieves feedback history & helpfulness recognition score | **Shipped** |
+| `POST` / `PATCH` | `/api/feedback/:id/reply`, `/api/feedback/:id/helpful` | Bearer (Owner) | Saves builder reply JSON or toggles helpful badge | **Shipped** |
+| `GET` / `POST` | `/api/problems`, `/api/problems/:slugOrId/*` | Public / Auth | Problem Hub CRUD, validations, signups, comments, solutions | **Shipped** |
+| `GET` / `PATCH` | `/api/notifications`, `/api/notifications/:id/read` | Bearer | Fetches user inbox alerts & marks read status | **Shipped** |
+| `POST` / `GET` | `/api/media`, `/api/media/:id` | Bearer / Public | Stores & serves `MEDIUMBLOB` screenshots with 1-yr cache | **Shipped** |
 
 ---
 

@@ -1,8 +1,8 @@
 # BuildBoard Staging Deployment & Environment Guide
 
-**Version:** 1.0.0 (Pre-Deployment Staging)
+**Version:** 1.1.0 (Production & Staging Sync)
 **Classification:** Internal Technical Reference
-**Readiness Status:** **Staging & Production Ready** *(Shared Cloud Object Storage Integrated via Firebase Cloud Storage)*
+**Readiness Status:** **Production & Staging Ready** *(Native TiDB / MySQL Binary Media Storage via `/api/media` — Zero External Bucket Billing)*
 
 ---
 
@@ -30,13 +30,13 @@
 
 ---
 
-## 2. Media Storage Architecture (Firebase Cloud Storage + Local Fallback)
+## 2. Media Storage Architecture (Native TiDB / MySQL Binary Storage)
 
 ### Implementation & Cross-Device Sharing
-- **Cloud-First Uploads:** Uploaded media (covers, gallery screenshots, demo videos) are uploaded directly to **Firebase Cloud Storage** via `frontend/src/utils/mediaStorage.js` under user-scoped paths (`products/{userId}/{folder}/{timestamp}_{filename}`).
-- **Cross-Device Availability:** Once uploaded, the asset's public HTTPS download URL (`https://firebasestorage.googleapis.com/...`) is stored in the MySQL database (`image_url`, `gallery`, `video_url`). Testers and builders across all devices and browsers can view media seamlessly.
-- **Offline / Local Dev Fallback:** When Firebase Storage is not configured (e.g., offline local development), the application automatically falls back to client **IndexedDB** (`buildboard_media_db`) without breaking the creation flow.
-- **Security Rules:** Declarative storage rules (`storage.rules`) enforce public read, user-scoped write authorization, and strict file size limits (<= 10MB images, <= 50MB videos).
+- **Database-Backed Uploads (`POST /api/media`):** Uploaded cover images and gallery screenshots (up to 10 MB; PNG, JPEG, WebP, SVG, GIF) are transmitted directly as raw binary payloads via `frontend/src/utils/mediaStorage.js` and persisted inside the relational `media_files` (`MEDIUMBLOB`) table created by `010_media_files.sql`.
+- **Zero Cloud Storage Billing:** Eliminates Firebase Cloud Storage / Blaze plan requirements while preserving cross-device, multi-user availability.
+- **Immutable HTTP Delivery (`GET /api/media/:id`):** Binary assets are served directly from the Express API with `Content-Type`, `Content-Length`, and `Cache-Control: public, max-age=31536000, immutable` headers.
+- **Public URL Support:** Builders may also paste external public HTTPS image URLs or demo video URLs directly when submitting a prototype.
 
 ---
 
@@ -120,9 +120,7 @@ FLUSH PRIVILEGES;
    - Securely store this on your staging backend hosting platform as a secret file or environment variable.
 5. In **Google Cloud Console > APIs & Services > Credentials**:
    - Locate the staging Browser API Key and add an HTTP referrer restriction for `https://staging.buildboard.yourdomain.com/*`.
-6. In **Firebase Console > Build > Storage**:
-   - Click **Get started**, select standard storage and choose your default bucket region.
-   - In the **Rules** tab, paste the rules defined in [`storage.rules`](file:///Users/yash/Developer/Personal/BuildBoard/storage.rules) and click **Publish**.
+6. **Storage Note:** Firebase Cloud Storage does **not** need to be enabled; image uploads use BuildBoard's built-in `/api/media` endpoint backed by `media_files` in TiDB/MySQL.
 
 ### Step 4.3: Running Initial Staging Migrations
 From your deployment pipeline or staging terminal (using migration credentials):
@@ -136,7 +134,7 @@ MIGRATION_DB_PASSWORD="<migration-password>" \
 MIGRATION_DB_NAME="buildboard_staging" \
 npm run --prefix backend migrate -- --status
 
-# 2. Execute all 9 migrations sequentially
+# 2. Execute all 10 migrations sequentially (001_users.sql through 010_media_files.sql)
 MIGRATION_DB_HOST="<staging-host>" \
 MIGRATION_DB_PORT="3306" \
 MIGRATION_DB_USER="buildboard_migrator" \
@@ -144,7 +142,7 @@ MIGRATION_DB_PASSWORD="<migration-password>" \
 MIGRATION_DB_NAME="buildboard_staging" \
 npm run --prefix backend migrate
 
-# 3. Confirm all 9 migrations are marked [APPLIED]
+# 3. Confirm all 10 migrations are marked [APPLIED]
 npm run --prefix backend migrate -- --status
 ```
 

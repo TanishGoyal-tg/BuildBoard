@@ -476,13 +476,37 @@ This document provides a comprehensive, chronological, and thematic log of every
 
 ---
 
+### Decision 4.9: Native Database Binary Media Storage (`/api/media`) vs. Firebase Cloud Storage / IndexedDB
+- **What Changed:** Replaced browser `IndexedDB` (`buildboard_media_db`) and Firebase Cloud Storage dependencies with a native relational binary storage pipeline (`backend/migrations/010_media_files.sql`, `backend/src/routes/media.js`, and `frontend/src/utils/mediaStorage.js`).
+- **Why It Was Changed:**
+  - Client-only `IndexedDB` blobs could not sync across devices or users.
+  - Enabling **Firebase Cloud Storage** required upgrading to a paid **Blaze billing account**, creating friction for student-hosted environments.
+  - Storing validated image uploads (`<= 10 MB`, PNG/JPEG/WebP/SVG/GIF) inside TiDB `media_files` (`MEDIUMBLOB`) and serving them via `GET /api/media/:id` with `Cache-Control: public, max-age=31536000, immutable` enables zero-billing cross-device sharing.
+
+---
+
+### Decision 4.10: Sample Data Purge, Security Hardening & Mutation Rate Limiter Preflight Handling
+- **What Changed:**
+  - Removed hardcoded mock seed prototypes/problems and added startup purge routines (`backend/src/scripts/purgeSampleData.js`) so the live catalog displays authentic builder submissions.
+  - Hardened `backend/src/server.js` with strict production HTTPS/CORS whitelisting (`FRONTEND_ORIGIN`, `ALLOWED_PREVIEW_ORIGINS`), proxy trust (`app.set('trust proxy', 1)`), client metadata stripping (`validation.js`), and tiered `express-rate-limit` rules (`mutationLimiter` increased to 300/15min while skipping `GET`, `HEAD`, and `OPTIONS` preflight requests).
+- **Why It Was Changed:** Prevented legitimate makers from hitting false-positive mutation throttling during cross-origin feedback replies and eliminated unverified mock listings from appearing alongside real builds.
+
+---
+
+### Decision 4.11: `helpful_marked_at` Column Type (`DATETIME DEFAULT NULL`) & Atomic Product Deletion
+- **What Changed:**
+  - Updated `product_feedback.helpful_marked_at` in `backend/schema.sql` and `backend/migrations/005_feedback.sql` from `TIMESTAMP NULL DEFAULT NULL` to `DATETIME DEFAULT NULL`.
+  - Added explicit `await` handling on `deleteProduct` in `ProductDetailsPage.jsx` and atomic transactional deletion across dependent rows in `backend/src/routes/products.js`.
+- **Why It Was Changed:** Resolved strict SQL/ERD schema parser diagnostics flagging nullable `TIMESTAMP` defaults and prevented race conditions during listing deletion.
+
+---
+
 ## 5. Tooling & Engineering Methodology
 
 | Category | Tool / Choice | Rationale |
 | :--- | :--- | :--- |
 | **Frontend Framework** | React 19 (JSX) | Modern hooks, functional components, concurrent rendering |
 | **State Management** | Redux Toolkit (`@reduxjs/toolkit ^2.13.0`, `react-redux ^9.3.1`) | Sliced domain state, memoized selectors, async thunks, and predictable mutations |
-| **Frontend Framework** | React 19 (JSX) | Modern hooks, functional components, concurrent rendering |
 | **Bundler** | Vite 8 | Near-instant startup, ESM native modules, hot module replacement in <50ms. |
 | **Router** | React Router 8 (`react-router ^8.4.0`) | Client-side routing with deep-link support and code-splitting. |
 | **Compiler** | `@tailwindcss/vite` | Official Tailwind v4 integration; eliminates PostCSS overhead and enables CSS-native configuration. |
@@ -491,10 +515,10 @@ This document provides a comprehensive, chronological, and thematic log of every
 | **Client Auth** | Firebase Web SDK (`firebase ^13.1.0`) | Secure client-side credential handling, session persistence, and email verification. |
 | **Backend Runtime** | Node.js (>=22) | High-performance asynchronous I/O and native ESM module execution with `--watch`. |
 | **Backend Framework** | Express 5 (`express ^5.1.0`) | Battle-tested, minimal REST routing framework with async route handlers. |
-| **API Security** | Helmet (`^8.1.0`) & CORS | Hardened HTTP response headers and origin-filtered request dispatching. |
+| **API Security** | Helmet (`^8.1.0`), CORS & `express-rate-limit` | Hardened HTTP headers, strict origin whitelist, and tiered read/mutation rate limiting. |
 | **Server Auth** | Firebase Admin (`firebase-admin ^13.5.0`) | Cryptographic verification of JWT ID tokens and token revocation checks. |
-| **Database** | MySQL 8 (`mysql2/promise`) | High-performance relational database with connection pooling and utf8mb4 charset. |
-| **Linting** | ESLint 10 (`eslint-plugin-react-hooks`) | Enforces hook safety, dependency exhaustiveness, and fast-refresh compatibility. |
+| **Database & Media** | TiDB Cloud / MySQL 8 (`mysql2/promise`) | Distributed MySQL-compatible InnoDB database across 15 tables + native `MEDIUMBLOB` `/api/media` store. |
+| **Testing & Linting** | Node `--test` & ESLint 10 | Automated backend unit/integration tests + React hooks & fast-refresh lint checks. |
 
 ---
 
@@ -506,26 +530,26 @@ This document provides a comprehensive, chronological, and thematic log of every
 +-------------------------------------------------------------------------------------------------------------------+
 | Navigation Architecture  | Single-page tab state          | React Router 8 SPA (^8.4.0)     | Deep linking & history      |
 | Core Purpose             | Upvote leaderboard             | Structured testing loop         | Actionable builder feedback |
-| State & Persistence      | Volatile in-memory mock        | 9 LocalStorage keys +           | Multi-session demo workflow |
-|                          |                                | IndexedDB media storage         | and client media uploads    |
-| Authentication Model     | Mock localStorage email key    | Firebase Auth (Email/Password   | Cryptographic security,     |
-|                          | simulation                     | + Email Verification)           | verified email gating       |
-| API Backend              | None (Browser only)            | Node.js + Express 5 API         | Token verification, identity|
-|                          |                                | (Port 3001)                     | management, CORS protection |
-| Server Database          | None (Browser only)            | MySQL 8 (users table keyed      | Relational user mapping     |
-|                          |                                | by Firebase UID)                | for future domain models    |
-| Product Identifiers      | Real project names             | Name slugs (suffix clash)       | Clean URL routing & identity|
-| Enrollment Storage       | None                           | Object keyed email:prodId       | O(1) membership check       |
+| State & Persistence      | Volatile / LocalStorage-only   | Redux Toolkit + TiDB Cloud      | Cross-device sync & ACID    |
+| Media Storage            | IndexedDB / Firebase Storage   | TiDB MEDIUMBLOB (/api/media)    | Zero billing, shared access |
+| Authentication Model     | Mock localStorage email key    | Firebase Auth + Google OAuth    | Cryptographic security,     |
+|                          | simulation                     | + Email Verification            | verified email gating       |
+| API Backend              | None (Browser only)            | Node.js + Express 5 API         | Token verification, CORS,   |
+|                          |                                | (Vercel + Render deployment)    | rate limiting & row locking |
+| Server Database          | None (Browser only)            | TiDB / MySQL 8 (15 tables,      | Normalized products, tasks, |
+|                          |                                | 10 tracked migrations)          | problems, feedback & media  |
+| Product Identifiers      | Real project names             | Name slugs (unique key)         | Clean URL routing & identity|
+| Enrollment Storage       | Client object key              | product_enrollments (FOR UPDATE)| Atomic quota enforcement    |
 | Styling Framework        | Vanilla CSS files (13 files)   | Tailwind v4 CSS tokens          | Design consistency & speed  |
 | Motion & Animation       | Basic CSS keyframes            | Motion spring physics           | Dynamic tactile feedback    |
 | Match Engine             | None                           | Match count (+1 each)           | Transparent reasons ranking |
-| Access Control           | Public link visibility         | Enrollment Gate                 | Tester commitment & tracking|
-| Feedback Model           | Read-only testimonials         | 6 categories, experience,       | Standardized bug reporting  |
-|                          |                                | likes, single maker reply       | and recognition loop        |
+| Access Control           | Public link visibility         | Server-Enforced Enrollment Gate | Tester commitment & privacy |
+| Feedback Model           | Read-only testimonials         | Categorized critiques, builder  | Standardized bug reporting  |
+|                          |                                | replies (JSON) & helpful badges | and recognition loop        |
 | Feedback Reminders       | None                           | Banner with 3 tiers             | Contextual re-engagement    |
 |                          |                                | (recent, early, followup)       | without surveillance        |
-| Pre-Build Validation     | None                           | Shipped Problems forum with     | Validate demand before code;|
-|                          |                                | Reddit nested comments          | engage early adopters       |
+| Pre-Build Validation     | None                           | Server-backed Problem Hub with  | Validate demand before code;|
+|                          |                                | validations & nested comments   | engage early adopters       |
 | Page Shell Structure     | Single global shell            | Navbar/Footer per page          | Route-specific layout control|
 | UI Density               | Heavy cards & pills            | Clean modern typography         | Minimalist, high-signal UI  |
 +-------------------------------------------------------------------------------------------------------------------+
