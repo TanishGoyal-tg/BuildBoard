@@ -70,3 +70,53 @@ test('Feedback Reminders: handles valid and missing enrollment dates without fal
   assert.equal(past.hasElapsed, true)
   assert.match(past.badge, /3 days ago/)
 })
+
+test('Recommendations: ranks by match score descending and normalizes casing/experience', () => {
+  const products = [
+    {
+      id: 'low-match',
+      categories: ['Developer Tools'],
+      targetExperience: 'Senior',
+    },
+    {
+      id: 'high-match',
+      categories: ['Developer Tools'],
+      targetRoles: ['Backend Engineer'],
+      targetExperienceLevels: ['Mid-Level', 'Senior'],
+    },
+  ]
+
+  const profile = {
+    interests: ['  developer tools '],
+    roles: ['BACKEND ENGINEER'],
+    experienceLevel: 'senior',
+  }
+
+  const results = getRecommendedProducts(products, profile)
+  assert.equal(results.length, 2)
+  assert.equal(results[0].product.id, 'high-match')
+  assert.equal(results[0].score, 3)
+  assert.equal(results[1].product.id, 'low-match')
+  assert.equal(results[1].score, 2)
+})
+
+test('Feedback Reminders: handles null product, invalid dates, fallback prompt, and early tier', () => {
+  assert.equal(getFeedbackReminderInfo(new Date().toISOString(), null), null)
+
+  const fallbackProduct = {
+    name: 'BuildTool',
+    feedbackRequest: '',
+    whatToTry: ['Test the onboarding checklist'],
+  }
+
+  const invalidDate = getFeedbackReminderInfo('not-a-date', fallbackProduct)
+  assert.equal(invalidDate.hasElapsed, false)
+  assert.match(invalidDate.body, /Test the onboarding checklist/)
+
+  const thirtySixHoursAgo = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString()
+  const early = getFeedbackReminderInfo(thirtySixHoursAgo, fallbackProduct)
+  assert.equal(early.hasElapsed, true)
+  assert.equal(early.tier, 'early')
+  assert.equal(early.badge, 'Enrolled 1 day ago')
+})
+
