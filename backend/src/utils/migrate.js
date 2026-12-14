@@ -69,6 +69,54 @@ async function getAppliedMigrations(pool) {
   }
 }
 
+export function splitSqlStatements(sqlContent) {
+  const statements = []
+  let delimiter = ';'
+  let buffer = ''
+
+  const flushIfStatement = (stmt) => {
+    const trimmed = stmt.trim()
+    const cleaned = trimmed.replace(/--.*$/gm, '').trim()
+    const upper = cleaned.toUpperCase()
+    if (
+      cleaned.length > 0 &&
+      !upper.startsWith('USE ') &&
+      !upper.startsWith('GRANT ') &&
+      !upper.startsWith('FLUSH ')
+    ) {
+      statements.push(trimmed)
+    }
+  }
+
+  for (const line of sqlContent.split(/\r?\n/)) {
+    const delimiterMatch = line.match(/^\s*DELIMITER\s+(\S+)\s*$/i)
+    if (delimiterMatch) {
+      if (buffer.trim()) {
+        flushIfStatement(buffer)
+        buffer = ''
+      }
+      delimiter = delimiterMatch[1]
+      continue
+    }
+
+    buffer += (buffer ? '\n' : '') + line
+    const trimmedRight = buffer.trimEnd()
+    if (delimiter !== ';' && trimmedRight.endsWith(delimiter)) {
+      flushIfStatement(trimmedRight.slice(0, -delimiter.length))
+      buffer = ''
+    } else if (delimiter === ';' && trimmedRight.endsWith(';')) {
+      flushIfStatement(trimmedRight.slice(0, -1))
+      buffer = ''
+    }
+  }
+
+  if (buffer.trim()) {
+    flushIfStatement(buffer)
+  }
+
+  return statements
+}
+
 export async function runMigrations({ statusOnly = false, customPool = null } = {}) {
   const pool = customPool || createMigrationPool()
   const shouldClosePool = !customPool
@@ -172,20 +220,7 @@ export async function runMigrations({ statusOnly = false, customPool = null } = 
       const filePath = path.join(MIGRATIONS_DIR, file)
       const sqlContent = await fs.readFile(filePath, 'utf8')
 
-      const statements = sqlContent
-        .split(/;\s*$/m)
-        .map((s) => s.trim())
-        .filter((s) => {
-          const cleaned = s.replace(/--.*$/gm, '').trim()
-          const upper = cleaned.toUpperCase()
-          // Filter out environment-specific commands (database selection or legacy grant statements)
-          return (
-            cleaned.length > 0 &&
-            !upper.startsWith('USE ') &&
-            !upper.startsWith('GRANT ') &&
-            !upper.startsWith('FLUSH ')
-          )
-        })
+      const statements = splitSqlStatements(sqlContent)
 
       const connection = await pool.getConnection()
       try {
