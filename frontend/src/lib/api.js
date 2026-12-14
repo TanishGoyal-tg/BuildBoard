@@ -150,24 +150,54 @@ export async function deleteProductListing(slugOrId) {
   })
 }
 
+const MEDIA_EXT_TO_MIME = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  gif: 'image/gif',
+}
+
+function resolveUploadContentType(file) {
+  if (file?.type && file.type.trim()) {
+    return file.type === 'image/jpg' ? 'image/jpeg' : file.type
+  }
+  const ext = String(file?.name || '').toLowerCase().split('.').pop()
+  return MEDIA_EXT_TO_MIME[ext] || 'application/octet-stream'
+}
+
 export async function uploadMediaToApi(file) {
   const authHeaders = await getAuthHeader()
   const fileName = encodeURIComponent(file.name || 'media')
-  const response = await fetch(`${API_BASE_URL}/api/media`, {
-    method: 'POST',
-    headers: {
-      ...authHeaders,
-      'Content-Type': file.type || 'application/octet-stream',
-      'X-File-Name': fileName,
-    },
-    body: file,
-  })
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timerId = controller ? setTimeout(() => controller.abort(), 45000) : null
 
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    throw new Error(data.error || 'Failed to upload media file.')
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/media`, {
+      method: 'POST',
+      headers: {
+        ...authHeaders,
+        'Content-Type': resolveUploadContentType(file),
+        'X-File-Name': fileName,
+      },
+      body: file,
+      ...(controller ? { signal: controller.signal } : {}),
+    })
+
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      throw new Error(data.error || `Media upload failed (${response.status}).`)
+    }
+    return data
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Image upload timed out after 45 seconds. Please retry or use a smaller image.', { cause: err })
+    }
+    throw err
+  } finally {
+    if (timerId) clearTimeout(timerId)
   }
-  return data
 }
 
 export async function enrollInProductApi(slugOrId) {

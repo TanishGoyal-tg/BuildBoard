@@ -13,6 +13,25 @@ export const ALLOWED_IMAGE_TYPES = new Set([
   'image/gif',
 ])
 
+const EXT_TO_MIME = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  gif: 'image/gif',
+}
+
+function inferImageMime(rawContentType, fileName = '') {
+  let cleanType = (rawContentType || '').toLowerCase().split(';')[0].trim()
+  if (cleanType === 'image/jpg') cleanType = 'image/jpeg'
+  if (cleanType && cleanType !== 'application/octet-stream' && ALLOWED_IMAGE_TYPES.has(cleanType)) {
+    return cleanType
+  }
+  const ext = String(fileName).toLowerCase().split('.').pop()
+  return EXT_TO_MIME[ext] || cleanType
+}
+
 export const MAX_MEDIA_SIZE = 10 * 1024 * 1024 // 10 MB
 
 async function findUserId(firebaseUid) {
@@ -102,15 +121,6 @@ router.post('/', requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: 'Image exceeds maximum allowed size of 10MB.' })
     }
 
-    const rawType = (req.headers['content-type'] || '').toLowerCase().split(';')[0].trim()
-    const mimeType = ALLOWED_IMAGE_TYPES.has(rawType) ? rawType : 'application/octet-stream'
-
-    if (!rawType.startsWith('image/') || !ALLOWED_IMAGE_TYPES.has(rawType)) {
-      return res.status(400).json({
-        error: `Unsupported image format (${rawType}). Allowed: PNG, JPG, WebP, SVG, GIF.`,
-      })
-    }
-
     let rawName = req.headers['x-file-name'] || 'prototype_media'
     try {
       rawName = decodeURIComponent(rawName)
@@ -119,16 +129,36 @@ router.post('/', requireAuth, async (req, res, next) => {
     }
     const sanitizedName = String(rawName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 200)
 
+    const mimeType = inferImageMime(req.headers['content-type'], sanitizedName)
+    if (!mimeType || !mimeType.startsWith('image/') || !ALLOWED_IMAGE_TYPES.has(mimeType)) {
+      return res.status(400).json({
+        error: `Unsupported image format (${mimeType || 'unknown'}). Allowed: PNG, JPG, WebP, SVG, GIF.`,
+      })
+    }
+
     const mediaId = `med_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`
 
-    await database.execute(
-      `INSERT INTO media_files (id, file_name, mime_type, file_size, file_data, uploader_id)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [mediaId, sanitizedName, mimeType, req.body.length, req.body, uploaderId],
-    )
+    try {
+      await database.execute(
+        `INSERT INTO media_files (id, file_name, mime_type, file_size, file_data, uploader_id)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [mediaId, sanitizedName, mimeType, req.body.length, req.body, uploaderId],
+      )
+    } catch (dbErr) {
+      if (dbErr.code === 'ER_NO_SUCH_TABLE') {
+        await ensureMediaTable()
+        await database.execute(
+          `INSERT INTO media_files (id, file_name, mime_type, file_size, file_data, uploader_id)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [mediaId, sanitizedName, mimeType, req.body.length, req.body, uploaderId],
+        )
+      } else {
+        throw dbErr
+      }
+    }
 
-    const host = req.get('x-forwarded-host') || req.get('host')
-    const proto = req.get('x-forwarded-proto') || req.protocol || 'https'
+    const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim()
+    const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim()
     const publicUrl = `${proto}://${host}/api/media/${mediaId}`
 
     return res.status(201).json({

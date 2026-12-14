@@ -281,20 +281,20 @@ export default function SubmitProductPage() {
     const normalizedEmail = (user.email || '').toLowerCase().trim()
     const userId = user.uid || user.id || 'anonymous'
 
+    const requireCloudMedia = Boolean(user?.email && user?.emailVerified)
+
     setIsSavingMedia(true)
     setErrors({})
 
     try {
-      // 1. Upload media files concurrently (Cloud Storage with fast timeout & IndexedDB fallback)
+      // 1. Upload media files concurrently to BuildBoard Cloud Media API (or IndexedDB in local demo mode)
       const [coverSaved, galleryResults, videoSaved] = await Promise.all([
         coverFile
           ? uploadProductMedia({
               file: coverFile,
               userId,
               folder: 'covers',
-            }).catch((err) => {
-              console.error('Failed to save cover file:', err)
-              return null
+              requireCloud: requireCloudMedia,
             })
           : Promise.resolve(null),
         Promise.all(
@@ -303,9 +303,7 @@ export default function SubmitProductPage() {
               file: item.file,
               userId,
               folder: 'gallery',
-            }).catch((err) => {
-              console.error('Failed to save gallery screenshot:', err)
-              return null
+              requireCloud: requireCloudMedia,
             })
           )
         ),
@@ -315,7 +313,7 @@ export default function SubmitProductPage() {
               userId,
               folder: 'videos',
             }).catch((err) => {
-              console.error('Failed to save demo video file:', err)
+              console.warn('Video file upload skipped:', err)
               return null
             })
           : Promise.resolve(null),
@@ -785,7 +783,7 @@ export default function SubmitProductPage() {
                         </h3>
                       </div>
                       <p className="mt-0.5 text-xs sm:text-sm text-[var(--text-subtle)]">
-                        Upload screenshots, product previews, and video walkthroughs directly into your browser&apos;s local IndexedDB.
+                        Upload screenshots stored in BuildBoard Cloud Media DB (PNG, JPG, WebP, GIF, SVG up to 10MB) so every tester sees them across devices.
                       </p>
                     </div>
                   </div>

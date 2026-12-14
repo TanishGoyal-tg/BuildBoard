@@ -31,7 +31,29 @@ export const ALLOWED_IMAGE_TYPES = [
   'image/jpg',
   'image/webp',
   'image/svg+xml',
+  'image/gif',
 ]
+
+const IMAGE_EXT_TO_MIME = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  gif: 'image/gif',
+}
+
+const VIDEO_EXT_TO_MIME = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+}
+
+function getEffectiveMimeType(file) {
+  if (file?.type && file.type.trim()) return file.type.toLowerCase().trim()
+  const ext = String(file?.name || '').toLowerCase().split('.').pop()
+  return IMAGE_EXT_TO_MIME[ext] || VIDEO_EXT_TO_MIME[ext] || ''
+}
 
 export const ALLOWED_VIDEO_TYPES = [
   'video/mp4',
@@ -49,21 +71,22 @@ export function validateMediaFile(file) {
     return { valid: false, error: 'No file provided.' }
   }
 
-  const isVideo = file.type?.startsWith('video/')
-  const isImage = file.type?.startsWith('image/')
+  const effectiveType = getEffectiveMimeType(file)
+  const isVideo = effectiveType.startsWith('video/')
+  const isImage = effectiveType.startsWith('image/')
 
   if (!isImage && !isVideo) {
     return {
       valid: false,
-      error: 'Unsupported file type. Please upload an image (PNG, JPG, WebP, SVG) or video (MP4, WebM).',
+      error: 'Unsupported file type. Please upload an image (PNG, JPG, WebP, GIF, SVG) or video (MP4, WebM).',
     }
   }
 
   if (isImage) {
-    if (file.type && !ALLOWED_IMAGE_TYPES.includes(file.type)) {
+    if (effectiveType && !ALLOWED_IMAGE_TYPES.includes(effectiveType)) {
       return {
         valid: false,
-        error: `Unsupported image format (${file.type}). Allowed: PNG, JPG, WebP, SVG.`,
+        error: `Unsupported image format (${effectiveType}). Allowed: PNG, JPG, WebP, GIF, SVG.`,
       }
     }
     if (file.size > MAX_IMAGE_SIZE) {
@@ -75,10 +98,10 @@ export function validateMediaFile(file) {
   }
 
   if (isVideo) {
-    if (file.type && !ALLOWED_VIDEO_TYPES.includes(file.type)) {
+    if (effectiveType && !ALLOWED_VIDEO_TYPES.includes(effectiveType)) {
       return {
         valid: false,
-        error: `Unsupported video format (${file.type}). Allowed: MP4, WebM.`,
+        error: `Unsupported video format (${effectiveType}). Allowed: MP4, WebM.`,
       }
     }
     if (file.size > MAX_VIDEO_SIZE) {
@@ -101,13 +124,14 @@ export function validateMediaFile(file) {
  * @param {string} [options.folder='images'] - Target subfolder ('covers', 'gallery', 'videos')
  * @returns {Promise<{ url?: string, mediaId?: string, isCloud: boolean, name: string, size: number, type: string }>}
  */
-export async function uploadProductMedia({ file, userId = 'anonymous', folder = 'images' }) {
+export async function uploadProductMedia({ file, userId = 'anonymous', folder = 'images', requireCloud = false }) {
   const validation = validateMediaFile(file)
   if (!validation.valid) {
     throw new Error(validation.error)
   }
 
   // 1. Native Database Media Storage (Zero-billing, stores in TiDB via Express API)
+  let lastCloudError = null
   try {
     const apiResult = await uploadMediaToApi(file)
     if (apiResult?.url) {
@@ -121,10 +145,11 @@ export async function uploadProductMedia({ file, userId = 'anonymous', folder = 
       }
     }
   } catch (apiErr) {
-    console.warn('[BuildBoard] Native API media upload fallback:', apiErr.message)
+    lastCloudError = apiErr
+    console.warn('[BuildBoard] Native API media upload failed:', apiErr.message)
   }
 
-  // 2. Attempt Cloud Storage upload if configured
+  // 2. Attempt Firebase Cloud Storage upload if configured
   if (isStorageConfigured && firebaseStorage) {
     try {
       const isVideo = file.type?.startsWith('video/')
@@ -156,11 +181,21 @@ export async function uploadProductMedia({ file, userId = 'anonymous', folder = 
         type: file.type,
       }
     } catch (err) {
-      console.warn('[BuildBoard] Cloud storage upload failed or timed out, falling back to local storage:', err.message)
+      lastCloudError = err
+      console.warn('[BuildBoard] Cloud storage upload failed or timed out:', err.message)
     }
   }
 
-  // 2. Fallback to local IndexedDB (development or unconfigured storage)
+  // When cloud persistence is required (authenticated submission), fail loudly so
+  // the builder never silently submits an image-less listing to other users.
+  if (requireCloud) {
+    throw new Error(
+      lastCloudError?.message ||
+        'Could not upload media to BuildBoard Cloud. Please try again or paste a public image URL.'
+    )
+  }
+
+  // 3. Fallback to local IndexedDB (unauthenticated local demo mode only)
   try {
     const saved = await saveMediaFile(file)
     return {

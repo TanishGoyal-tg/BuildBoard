@@ -13,6 +13,7 @@ import Navbar from '../components/Navbar.jsx'
 import Footer from '../components/Footer.jsx'
 import ExportFeedbackMenu from '../components/ExportFeedbackMenu.jsx'
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
+import { uploadProductMedia, validateMediaFile } from '../utils/mediaStorage.js'
 
 function isValidUrl(string) {
   try {
@@ -105,7 +106,11 @@ export default function BuilderDashboardPage() {
     targetIndustries: [],
     targetTechnologies: [],
     enrollmentLimit: '',
+    imageUrl: '',
   })
+  const [editCoverFile, setEditCoverFile] = useState(null)
+  const [editCoverPreview, setEditCoverPreview] = useState('')
+  const [isSavingEditMedia, setIsSavingEditMedia] = useState(false)
   const [editErrors, setEditErrors] = useState({})
   const [actionNotice, setActionNotice] = useState(() => {
     if (location.state?.deletedProductName) {
@@ -131,13 +136,31 @@ export default function BuilderDashboardPage() {
       targetIndustries: Array.isArray(product.targetIndustries) ? [...product.targetIndustries] : [],
       targetTechnologies: Array.isArray(product.targetTechnologies) ? [...product.targetTechnologies] : [],
       enrollmentLimit: product.enrollmentLimit !== null && product.enrollmentLimit !== undefined ? String(product.enrollmentLimit) : '',
+      imageUrl: product.imageUrl || product.image || '',
     })
+    setEditCoverFile(null)
+    setEditCoverPreview(product.imageUrl || product.image || '')
     setEditErrors({})
   }
 
   const handleCancelEdit = () => {
     setEditingProduct(null)
+    setEditCoverFile(null)
+    setEditCoverPreview('')
     setEditErrors({})
+  }
+
+  const handleEditCoverFileChange = (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const validation = validateMediaFile(file)
+    if (!validation.valid) {
+      setEditErrors((prev) => ({ ...prev, imageUrl: validation.error }))
+      return
+    }
+    setEditCoverFile(file)
+    setEditCoverPreview(URL.createObjectURL(file))
+    setEditErrors((prev) => ({ ...prev, imageUrl: undefined }))
   }
 
   useEffect(() => {
@@ -237,13 +260,47 @@ export default function BuilderDashboardPage() {
       }
     }
 
+    if (editFormData.imageUrl && editFormData.imageUrl.trim() && !editCoverFile && !isValidUrl(editFormData.imageUrl)) {
+      errors.imageUrl = 'Enter a valid image URL starting with http:// or https://'
+    }
+
     if (Object.keys(errors).length > 0) {
       setEditErrors(errors)
       return
     }
 
+    let nextImageUrl = (editFormData.imageUrl || '').trim()
+    let nextGallery = Array.isArray(editingProduct.gallery) ? [...editingProduct.gallery] : []
+
+    if (editCoverFile) {
+      setIsSavingEditMedia(true)
+      try {
+        const savedCover = await uploadProductMedia({
+          file: editCoverFile,
+          userId: user.uid || user.id || 'anonymous',
+          folder: 'covers',
+          requireCloud: Boolean(user?.email && user?.emailVerified),
+        })
+        if (savedCover?.url) {
+          nextImageUrl = savedCover.url
+          if (!nextGallery.includes(savedCover.url)) {
+            nextGallery = [savedCover.url, ...nextGallery]
+          }
+        }
+      } catch (uploadErr) {
+        setEditErrors({ imageUrl: uploadErr.message || 'Failed to upload image. Please try again.' })
+        setIsSavingEditMedia(false)
+        return
+      }
+      setIsSavingEditMedia(false)
+    } else if (nextImageUrl && !nextGallery.includes(nextImageUrl)) {
+      nextGallery = [nextImageUrl, ...nextGallery]
+    }
+
     const payload = {
       ...editFormData,
+      imageUrl: nextImageUrl,
+      gallery: nextGallery,
       enrollmentLimit: editFormData.enrollmentLimit ? Number(editFormData.enrollmentLimit) : null,
     }
 
@@ -1481,6 +1538,69 @@ export default function BuilderDashboardPage() {
                   </div>
                 </div>
 
+                {/* Cover Image Upload / URL */}
+                <div>
+                  <label htmlFor="edit-imageUrl" className="block text-sm font-bold uppercase tracking-wider text-[var(--text-main)]">
+                    Cover Screenshot <span className="text-xs font-normal text-[var(--text-subtle)]">(Upload or URL)</span>
+                  </label>
+                  <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-3">
+                    {editCoverPreview && (
+                      <img
+                        src={editCoverPreview}
+                        alt="Cover preview"
+                        className="h-16 w-24 rounded-xl object-cover border border-[var(--border-main)] bg-[var(--bg-page)] shrink-0"
+                      />
+                    )}
+                    <div className="flex-1 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label
+                          htmlFor="edit-cover-file-upload"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-main)] bg-[var(--bg-page)] px-3 py-1.5 text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition"
+                        >
+                          Upload new screenshot
+                          <input
+                            id="edit-cover-file-upload"
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                            onChange={handleEditCoverFileChange}
+                            className="sr-only"
+                          />
+                        </label>
+                        {(editCoverPreview || editFormData.imageUrl) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditCoverFile(null)
+                              setEditCoverPreview('')
+                              handleEditInputChange('imageUrl', '')
+                            }}
+                            className="text-xs font-semibold text-rose-500 hover:underline cursor-pointer"
+                          >
+                            Remove image
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="edit-imageUrl"
+                        type="url"
+                        value={editFormData.imageUrl}
+                        onChange={(e) => {
+                          setEditCoverFile(null)
+                          setEditCoverPreview(e.target.value)
+                          handleEditInputChange('imageUrl', e.target.value)
+                        }}
+                        placeholder="https://... or upload an image file above"
+                        className="w-full rounded-xl border border-[var(--border-main)] bg-[var(--bg-page)] px-3 py-2 text-xs text-[var(--text-main)] outline-none focus:border-[#1f3a6b] dark:focus:border-[#dbbf95]"
+                      />
+                    </div>
+                  </div>
+                  {editErrors.imageUrl && (
+                    <p className="mt-1 text-sm font-semibold text-rose-500">
+                      {editErrors.imageUrl}
+                    </p>
+                  )}
+                </div>
+
                 {/* Form Action Buttons */}
                 <div className="flex items-center justify-end gap-3 border-t border-[var(--border-main)] pt-5">
                   <button
@@ -1492,7 +1612,8 @@ export default function BuilderDashboardPage() {
                   </button>
                   <button
                     type="submit"
-                    className="min-h-[42px] rounded-full bg-[#1f3a6b] px-6 py-2 text-sm font-semibold text-white shadow-warm-xs hover:bg-[#182f56] dark:bg-[#dbbf95] dark:text-[#15203a] dark:hover:bg-[#ecdcc2] transition cursor-pointer"
+                    disabled={isSavingEditMedia}
+                    className="min-h-[42px] rounded-full bg-[#1f3a6b] px-6 py-2 text-sm font-semibold text-white shadow-warm-xs hover:bg-[#182f56] dark:bg-[#dbbf95] dark:text-[#15203a] dark:hover:bg-[#ecdcc2] transition cursor-pointer disabled:opacity-60"
                   >
                     Save listing changes
                   </button>

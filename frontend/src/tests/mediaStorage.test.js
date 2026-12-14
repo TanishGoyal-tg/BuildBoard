@@ -11,11 +11,15 @@ test('Media Storage Validation: accepts supported image formats within size limi
   const validJpg = { name: 'photo.jpg', type: 'image/jpeg', size: 5 * 1024 * 1024 }
   const validWebp = { name: 'preview.webp', type: 'image/webp', size: 1024 * 1024 }
   const validSvg = { name: 'icon.svg', type: 'image/svg+xml', size: 50 * 1024 }
+  const validGif = { name: 'anim.gif', type: 'image/gif', size: 100 * 1024 }
+  const extFallback = { name: 'screenshot.png', type: '', size: 100 * 1024 }
 
   assert.equal(validateMediaFile(validPng).valid, true)
   assert.equal(validateMediaFile(validJpg).valid, true)
   assert.equal(validateMediaFile(validWebp).valid, true)
   assert.equal(validateMediaFile(validSvg).valid, true)
+  assert.equal(validateMediaFile(validGif).valid, true)
+  assert.equal(validateMediaFile(extFallback).valid, true)
 })
 
 test('Media Storage Validation: rejects images exceeding 10MB limit', () => {

@@ -1094,9 +1094,22 @@ export const DemoDataProvider = ({ children }) => {
       enrollmentLimit = parsedLimit
     }
 
-    // If product is synced with server, persist via API
+    // If product is synced with server, persist via API while preserving existing media/links unless explicitly changed
     if (user?.email && user?.emailVerified && targetProduct.isServerSynced) {
       try {
+        const nextGithubUrl = updatedFields.githubUrl !== undefined
+          ? (updatedFields.githubUrl || null)
+          : (targetProduct.githubUrl || null)
+        const nextImageUrl = updatedFields.imageUrl !== undefined || updatedFields.image !== undefined
+          ? (updatedFields.imageUrl || updatedFields.image || null)
+          : (targetProduct.imageUrl || targetProduct.image || null)
+        const nextGallery = Array.isArray(updatedFields.gallery)
+          ? updatedFields.gallery
+          : (Array.isArray(targetProduct.gallery) ? targetProduct.gallery : [])
+        const nextVideoUrl = updatedFields.videoUrl !== undefined
+          ? (updatedFields.videoUrl || null)
+          : (targetProduct.videoUrl || null)
+
         const res = await updateProductListing(targetProduct.id, {
           name,
           tagline,
@@ -1109,10 +1122,10 @@ export const DemoDataProvider = ({ children }) => {
           targetRoles,
           targetIndustries,
           targetTechnologies,
-          githubUrl: updatedFields.githubUrl || null,
-          imageUrl: updatedFields.imageUrl || updatedFields.image || null,
-          gallery: Array.isArray(updatedFields.gallery) ? updatedFields.gallery : [],
-          videoUrl: updatedFields.videoUrl || null,
+          githubUrl: nextGithubUrl,
+          imageUrl: nextImageUrl,
+          gallery: nextGallery,
+          videoUrl: nextVideoUrl,
           stage: updatedFields.stage || targetProduct.stage,
         })
         if (res?.product) {
