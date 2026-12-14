@@ -176,10 +176,8 @@ interface Feedback {
   userEmail: string;              // Foreign key -> UserProfile.email
   userName: string;               // Display name at time of submission
   category: 'What worked well' | 'Bug or issue' | 'Usability' | 'UI' | 'Feature idea' | 'Other';
-  workflow: string;               // Context: "What were you trying to do?"
-  outcome: string;                // Critique: "What happened vs expected?"
-  experience?: string;            // Qualitative rating / overall experience
-  likes?: number | string[];      // Helpful upvote count or voters
+  experience: string;             // Detailed critique ("What were you trying to do & what happened?")
+  likes?: string;                 // Optional highlights / what worked well
   isHelpful: boolean;             // Builder toggle (drives Recognition score)
   createdAt: string;              // ISO 8601 Timestamp
   reply?: BuilderReply;           // Single editable builder reply
@@ -272,7 +270,7 @@ BuildBoard renders `<Navbar />` and `<Footer />` inside each individual page com
                                   ├── <TesterActivityPage> (Active enrollments, Recognition)
                                   ├── <ProfileSetupPage> (Role, Industry, Tech tag selectors)
                                   ├── <ProblemsPage> / <SubmitProblemPage> / <ProblemDetailsPage>
-                                  ├── <VerifyEmailPage> (Simulated email verification)
+                                  ├── <EmailVerificationPage> (Firebase email verification)
                                   ├── <SignInPage> / <SignUpPage> / <NotFoundPage>
                                   └── <AboutPage>
 ```

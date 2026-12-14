@@ -33,8 +33,12 @@ This document provides a comprehensive, chronological, and thematic log of every
    - Decision 4.6: Client Profile Synchronization & Safe Local Demo Migration
    - Decision 4.7: Normalized Product Listings & Protected URL Masking in MySQL (`products`)
    - Decision 4.8: Enforced Enrollment Gates & Tester Access Control (`product_enrollments`)
-   - Decision 4.9: State Management Optimization with Redux Toolkit (RTK)
-   - Decision 4.10: 1-Click Google Authentication & Configurable Tester Capacity Quotas
+   - Decision 4.9: Structured Feedback, Maker Replies & Tester Recognition in MySQL (`product_feedback`)
+   - Decision 4.10: State Management Optimization with Redux Toolkit (RTK)
+   - Decision 4.11: 1-Click Google Authentication & Configurable Tester Capacity Quotas
+   - Decision 4.12: Native Database Binary Media Storage (`/api/media`) vs. Firebase Cloud Storage / IndexedDB
+   - Decision 4.13: Sample Data Purge, Security Hardening & Mutation Rate Limiter Preflight Handling
+   - Decision 4.14: `helpful_marked_at` Column Type (`DATETIME DEFAULT NULL`) & Atomic Product Deletion
 5. [Tooling & Engineering Methodology](#5-tooling--engineering-methodology)
 6. [Summary Matrix of Code Decisions](#6-summary-matrix-of-code-decisions)
 
@@ -424,7 +428,7 @@ This document provides a comprehensive, chronological, and thematic log of every
 
 ---
 
-### Decision 4.9: State Management Optimization with Redux Toolkit (RTK)
+### Decision 4.10: State Management Optimization with Redux Toolkit (RTK)
 
 - **What Changed:**
   - Integrated `@reduxjs/toolkit` and `react-redux` into the frontend architecture.
@@ -452,7 +456,7 @@ This document provides a comprehensive, chronological, and thematic log of every
 
 ---
 
-### Decision 4.10: 1-Click Google Authentication & Configurable Tester Capacity Quotas
+### Decision 4.11: 1-Click Google Authentication & Configurable Tester Capacity Quotas
 
 - **What Changed:**
   - **Google Authentication:**
@@ -476,7 +480,7 @@ This document provides a comprehensive, chronological, and thematic log of every
 
 ---
 
-### Decision 4.9: Native Database Binary Media Storage (`/api/media`) vs. Firebase Cloud Storage / IndexedDB
+### Decision 4.12: Native Database Binary Media Storage (`/api/media`) vs. Firebase Cloud Storage / IndexedDB
 - **What Changed:** Replaced browser `IndexedDB` (`buildboard_media_db`) and Firebase Cloud Storage dependencies with a native relational binary storage pipeline (`backend/migrations/010_media_files.sql`, `backend/src/routes/media.js`, and `frontend/src/utils/mediaStorage.js`).
 - **Why It Was Changed:**
   - Client-only `IndexedDB` blobs could not sync across devices or users.
@@ -485,7 +489,7 @@ This document provides a comprehensive, chronological, and thematic log of every
 
 ---
 
-### Decision 4.10: Sample Data Purge, Security Hardening & Mutation Rate Limiter Preflight Handling
+### Decision 4.13: Sample Data Purge, Security Hardening & Mutation Rate Limiter Preflight Handling
 - **What Changed:**
   - Removed hardcoded mock seed prototypes/problems and added startup purge routines (`backend/src/scripts/purgeSampleData.js`) so the live catalog displays authentic builder submissions.
   - Hardened `backend/src/server.js` with strict production HTTPS/CORS whitelisting (`FRONTEND_ORIGIN`, `ALLOWED_PREVIEW_ORIGINS`), proxy trust (`app.set('trust proxy', 1)`), client metadata stripping (`validation.js`), and tiered `express-rate-limit` rules (`mutationLimiter` increased to 300/15min while skipping `GET`, `HEAD`, and `OPTIONS` preflight requests).
@@ -493,7 +497,7 @@ This document provides a comprehensive, chronological, and thematic log of every
 
 ---
 
-### Decision 4.11: `helpful_marked_at` Column Type (`DATETIME DEFAULT NULL`) & Atomic Product Deletion
+### Decision 4.14: `helpful_marked_at` Column Type (`DATETIME DEFAULT NULL`) & Atomic Product Deletion
 - **What Changed:**
   - Updated `product_feedback.helpful_marked_at` in `backend/schema.sql` and `backend/migrations/005_feedback.sql` from `TIMESTAMP NULL DEFAULT NULL` to `DATETIME DEFAULT NULL`.
   - Added explicit `await` handling on `deleteProduct` in `ProductDetailsPage.jsx` and atomic transactional deletion across dependent rows in `backend/src/routes/products.js`.

@@ -218,27 +218,23 @@ ProductDetailsPage.jsx (Feedback Form Component)
   │
   ├─► Tester selects Category from 6 options:
   │     ['What worked well', 'Bug or issue', 'Usability', 'UI', 'Feature idea', 'Other']
-  ├─► Tester fills 'Workflow': (e.g. "Attempted to invite a team member via OAuth")
-  ├─► Tester fills 'Outcome': (e.g. "Received a blank 500 error screen on redirect")
-  ├─► Tester optionally provides 'Experience' qualitative rating
+  ├─► Tester fills 'Experience': (e.g. "Attempted to invite a team member via OAuth and received a 500 error")
+  ├─► Tester optionally fills 'Likes': (highlights or parts that worked well)
   ├─► Clicks "Submit Feedback"
   │
   ▼
-Calls addFeedback({ productId, category, workflow, outcome, experience, userEmail, userName })
+Calls addFeedback({ productId, category, experience, likes, userEmail })
   │
   ▼
-DemoDataContext.jsx:
-  ├─► Creates feedback object:
+DemoDataContext.jsx / POST /api/products/:slugOrId/feedback:
+  ├─► Persists feedback object in `product_feedback`:
   │     {
-  │       id: 'fb_' + Date.now(),
+  │       id,
   │       productId,
   │       userEmail: user.email,
-  │       userName: user.name,
   │       category,
-  │       workflow,
-  │       outcome,
   │       experience,
-  │       likes: 0,
+  │       likes,
   │       createdAt: new Date().toISOString(),
   │       reply: null,
   │       isHelpful: false

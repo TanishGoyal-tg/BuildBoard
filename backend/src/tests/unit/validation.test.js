@@ -134,3 +134,39 @@ test('Validation: validateProfile ignores client metadata and validates allowed 
   assert.match(result.error, /Field 'unauthorizedField' is not allowed in profile/)
 })
 
+test('Validation: validateProfile enforces types and length bounds', () => {
+  assert.match(validateProfile(null).error || '', /Send a profile object/)
+  assert.match(validateProfile(['invalid']).error || '', /Send a profile object/)
+
+  const badFlag = validateProfile({ notifyBuilderReplies: 'yes' })
+  assert.match(badFlag.error || '', /notifyBuilderReplies must be true or false/)
+
+  const longBio = validateProfile({ bio: 'x'.repeat(2001) })
+  assert.match(longBio.error || '', /bio must be text with at most 2,000 characters/)
+
+  const badArray = validateProfile({ roles: 'Frontend' })
+  assert.match(badArray.error || '', /roles must be an array/)
+
+  const trimmed = validateProfile({
+    displayName: '  Alex Builder  ',
+    roles: ['  Frontend ', 'Frontend', ''],
+    notifyWeeklyDigest: false,
+  })
+  assert.equal(trimmed.error, undefined)
+  assert.equal(trimmed.profile.displayName, 'Alex Builder')
+  assert.deepEqual(trimmed.profile.roles, ['Frontend'])
+  assert.equal(trimmed.profile.notifyWeeklyDigest, false)
+})
+
+test('Validation: sanitizeStringArray and isValidHttpUrl handle boundary inputs', () => {
+  assert.deepEqual(sanitizeStringArray(null), [])
+  assert.deepEqual(sanitizeStringArray('not-an-array'), [])
+
+  assert.equal(isValidHttpUrl('  https://example.com/demo  '), true)
+  const exact500 = 'https://example.com/' + 'a'.repeat(500 - 'https://example.com/'.length)
+  assert.equal(exact500.length, 500)
+  assert.equal(isValidHttpUrl(exact500), true)
+  assert.equal(isValidHttpUrl(exact500 + 'b'), false)
+})
+
+
