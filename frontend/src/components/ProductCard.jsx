@@ -56,6 +56,7 @@ export default function ProductCard({
               alt=""
               className="h-16 w-16 shrink-0 rounded-xl object-cover object-top border border-[var(--border-main)] bg-[var(--bg-surface-subtle)]"
               loading="lazy"
+              decoding="async"
             />
           ) : (
             <div

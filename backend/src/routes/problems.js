@@ -76,13 +76,27 @@ router.get('/', optionalAuth, async (req, res, next) => {
     const problemIds = rows.map((r) => r.id)
     const placeholders = problemIds.map(() => '?').join(',')
 
-    // Fetch criteria for all returned problems
-    const [criteriaRows] = await database.execute(
-      `SELECT problem_id, criteria_type, criteria_value 
-       FROM problem_target_criteria 
-       WHERE problem_id IN (${placeholders})`,
-      problemIds,
-    )
+    // Fetch criteria and user validations/signups in parallel
+    const [[criteriaRows], [valRows], [signupRows]] = await Promise.all([
+      database.execute(
+        `SELECT problem_id, criteria_type, criteria_value 
+         FROM problem_target_criteria 
+         WHERE problem_id IN (${placeholders})`,
+        problemIds,
+      ),
+      currentUserId
+        ? database.execute(
+            `SELECT problem_id FROM problem_validations WHERE user_id = ? AND problem_id IN (${placeholders})`,
+            [currentUserId, ...problemIds],
+          )
+        : Promise.resolve([[]]),
+      currentUserId
+        ? database.execute(
+            `SELECT problem_id FROM problem_tester_signups WHERE user_id = ? AND problem_id IN (${placeholders})`,
+            [currentUserId, ...problemIds],
+          )
+        : Promise.resolve([[]]),
+    ])
 
     const criteriaByProblem = new Map()
     for (const c of criteriaRows) {
@@ -94,23 +108,8 @@ router.get('/', optionalAuth, async (req, res, next) => {
       if (c.criteria_type === 'industry') entry.industries.push(c.criteria_value)
     }
 
-    // Check user validations and tester signups if signed in
-    const userValidations = new Set()
-    const userSignups = new Set()
-
-    if (currentUserId) {
-      const [valRows] = await database.execute(
-        `SELECT problem_id FROM problem_validations WHERE user_id = ? AND problem_id IN (${placeholders})`,
-        [currentUserId, ...problemIds],
-      )
-      valRows.forEach((v) => userValidations.add(v.problem_id))
-
-      const [signupRows] = await database.execute(
-        `SELECT problem_id FROM problem_tester_signups WHERE user_id = ? AND problem_id IN (${placeholders})`,
-        [currentUserId, ...problemIds],
-      )
-      signupRows.forEach((s) => userSignups.add(s.problem_id))
-    }
+    const userValidations = new Set(valRows.map((v) => v.problem_id))
+    const userSignups = new Set(signupRows.map((s) => s.problem_id))
 
     const problems = rows.map((r) => {
       const crit = criteriaByProblem.get(r.id) || { roles: [], industries: [] }
@@ -185,57 +184,77 @@ router.get('/:slugOrId', optionalAuth, async (req, res, next) => {
 
     const p = rows[0]
 
-    // Fetch criteria
-    const [criteriaRows] = await database.execute(
-      'SELECT criteria_type, criteria_value FROM problem_target_criteria WHERE problem_id = ?',
-      [p.id],
-    )
+    // Fetch criteria, counts, user status, comments, and solutions in parallel
+    const [
+      [criteriaRows],
+      [valCountRows],
+      [signCountRows],
+      [userVal],
+      [userSign],
+      [commentRows],
+      [solutionRows],
+    ] = await Promise.all([
+      database.execute(
+        'SELECT criteria_type, criteria_value FROM problem_target_criteria WHERE problem_id = ?',
+        [p.id],
+      ),
+      database.execute(
+        'SELECT COUNT(*) AS total FROM problem_validations WHERE problem_id = ?',
+        [p.id],
+      ),
+      database.execute(
+        'SELECT COUNT(*) AS total FROM problem_tester_signups WHERE problem_id = ?',
+        [p.id],
+      ),
+      currentUserId
+        ? database.execute(
+            'SELECT id FROM problem_validations WHERE problem_id = ? AND user_id = ? LIMIT 1',
+            [p.id, currentUserId],
+          )
+        : Promise.resolve([[]]),
+      currentUserId
+        ? database.execute(
+            'SELECT id FROM problem_tester_signups WHERE problem_id = ? AND user_id = ? LIMIT 1',
+            [p.id, currentUserId],
+          )
+        : Promise.resolve([[]]),
+      database.execute(
+        `SELECT 
+           pc.*,
+           up.profile_data->>'$.displayName' AS author_name,
+           up.profile_data->>'$.username' AS author_username
+         FROM problem_comments pc
+         JOIN users u ON u.id = pc.user_id
+         LEFT JOIN user_profiles up ON up.user_id = pc.user_id
+         WHERE pc.problem_id = ?
+         ORDER BY pc.created_at ASC`,
+        [p.id],
+      ),
+      database.execute(
+        `SELECT 
+           ps.*,
+           up.profile_data->>'$.displayName' AS author_name,
+           up.profile_data->>'$.username' AS author_username,
+           prod.slug AS product_slug,
+           prod.name AS product_name,
+           prod.creator_id AS product_creator_id,
+           prod.product_url AS original_product_url
+         FROM problem_solutions ps
+         JOIN users u ON u.id = ps.user_id
+         LEFT JOIN user_profiles up ON up.user_id = ps.user_id
+         LEFT JOIN products prod ON prod.id = ps.product_id
+         WHERE ps.problem_id = ?
+         ORDER BY ps.created_at DESC`,
+        [p.id],
+      ),
+    ])
+
     const targetRoles = criteriaRows.filter((c) => c.criteria_type === 'role').map((c) => c.criteria_value)
     const targetIndustries = criteriaRows.filter((c) => c.criteria_type === 'industry').map((c) => c.criteria_value)
-
-    // Check counts
-    const [valCountRows] = await database.execute(
-      'SELECT COUNT(*) AS total FROM problem_validations WHERE problem_id = ?',
-      [p.id],
-    )
     const validationCount = Number(valCountRows[0]?.total || 0)
-
-    const [signCountRows] = await database.execute(
-      'SELECT COUNT(*) AS total FROM problem_tester_signups WHERE problem_id = ?',
-      [p.id],
-    )
     const testerSignupCount = Number(signCountRows[0]?.total || 0)
-
-    // Check current user status
-    let hasValidated = false
-    let hasSignedUp = false
-    if (currentUserId) {
-      const [userVal] = await database.execute(
-        'SELECT id FROM problem_validations WHERE problem_id = ? AND user_id = ? LIMIT 1',
-        [p.id, currentUserId],
-      )
-      hasValidated = userVal.length > 0
-
-      const [userSign] = await database.execute(
-        'SELECT id FROM problem_tester_signups WHERE problem_id = ? AND user_id = ? LIMIT 1',
-        [p.id, currentUserId],
-      )
-      hasSignedUp = userSign.length > 0
-    }
-
-    // Fetch nested comments (without exposing private emails)
-    const [commentRows] = await database.execute(
-      `SELECT 
-         pc.*,
-         up.profile_data->>'$.displayName' AS author_name,
-         up.profile_data->>'$.username' AS author_username
-       FROM problem_comments pc
-       JOIN users u ON u.id = pc.user_id
-       LEFT JOIN user_profiles up ON up.user_id = pc.user_id
-       WHERE pc.problem_id = ?
-       ORDER BY pc.created_at ASC`,
-      [p.id],
-    )
+    const hasValidated = userVal.length > 0
+    const hasSignedUp = userSign.length > 0
 
     const comments = commentRows.map((c) => ({
       id: String(c.id),
@@ -248,64 +267,52 @@ router.get('/:slugOrId', optionalAuth, async (req, res, next) => {
       isMakerReply: Number(c.user_id) === Number(p.creator_id),
     }))
 
-    // Fetch solutions attached with gated URL access
-    const [solutionRows] = await database.execute(
-      `SELECT 
-         ps.*,
-         up.profile_data->>'$.displayName' AS author_name,
-         up.profile_data->>'$.username' AS author_username,
-         prod.slug AS product_slug,
-         prod.name AS product_name,
-         prod.creator_id AS product_creator_id,
-         prod.product_url AS original_product_url
-       FROM problem_solutions ps
-       JOIN users u ON u.id = ps.user_id
-       LEFT JOIN user_profiles up ON up.user_id = ps.user_id
-       LEFT JOIN products prod ON prod.id = ps.product_id
-       WHERE ps.problem_id = ?
-       ORDER BY ps.created_at DESC`,
-      [p.id],
-    )
+    // Batch-check prototype-link access for all internal solution products in one query
+    const nonOwnedSolutionProductIds = currentUserId
+      ? [...new Set(
+          solutionRows
+            .filter((s) => s.product_id && Number(s.product_creator_id) !== Number(currentUserId))
+            .map((s) => s.product_id),
+        )]
+      : []
 
-    // Verify prototype-link access for each solution
-    const solutions = await Promise.all(
-      solutionRows.map(async (s) => {
-        let safeProductUrl = null
-        if (s.product_id) {
-          // Internal BuildBoard product: only visible to owner or verified enrolled tester
-          let canAccess = false
-          if (currentUserId) {
-            if (Number(s.product_creator_id) === Number(currentUserId)) {
-              canAccess = true
-            } else {
-              const [enrRows] = await database.execute(
-                'SELECT id FROM product_enrollments WHERE user_id = ? AND product_id = ? LIMIT 1',
-                [currentUserId, s.product_id],
-              )
-              canAccess = enrRows.length > 0
-            }
-          }
-          safeProductUrl = canAccess ? (s.original_product_url || s.product_url) : null
-        } else {
-          // External standalone demo/link
-          safeProductUrl = s.product_url || null
-        }
+    const enrolledSolutionProducts = new Set()
+    if (currentUserId && nonOwnedSolutionProductIds.length > 0) {
+      const enrPlaceholders = nonOwnedSolutionProductIds.map(() => '?').join(',')
+      const [enrRows] = await database.execute(
+        `SELECT product_id FROM product_enrollments WHERE user_id = ? AND product_id IN (${enrPlaceholders})`,
+        [currentUserId, ...nonOwnedSolutionProductIds],
+      )
+      enrRows.forEach((r) => enrolledSolutionProducts.add(Number(r.product_id)))
+    }
 
-        return {
-          id: String(s.id),
-          title: s.title,
-          description: s.description || '',
-          productId: s.product_id ? String(s.product_id) : null,
-          productSlug: s.product_slug || null,
-          productName: s.product_name || null,
-          productUrl: safeProductUrl,
-          authorName: s.author_name || s.author_username || 'Maker',
-          authorUsername: s.author_username || '',
-          isMaker: Number(s.user_id) === Number(p.creator_id),
-          createdAt: s.created_at,
-        }
-      }),
-    )
+    const solutions = solutionRows.map((s) => {
+      let safeProductUrl = null
+      if (s.product_id) {
+        const canAccess = Boolean(
+          currentUserId &&
+          (Number(s.product_creator_id) === Number(currentUserId) || enrolledSolutionProducts.has(Number(s.product_id))),
+        )
+        safeProductUrl = canAccess ? (s.original_product_url || s.product_url) : null
+      } else {
+        // External standalone demo/link
+        safeProductUrl = s.product_url || null
+      }
+
+      return {
+        id: String(s.id),
+        title: s.title,
+        description: s.description || '',
+        productId: s.product_id ? String(s.product_id) : null,
+        productSlug: s.product_slug || null,
+        productName: s.product_name || null,
+        productUrl: safeProductUrl,
+        authorName: s.author_name || s.author_username || 'Maker',
+        authorUsername: s.author_username || '',
+        isMaker: Number(s.user_id) === Number(p.creator_id),
+        createdAt: s.created_at,
+      }
+    })
 
     return res.json({
       problem: {

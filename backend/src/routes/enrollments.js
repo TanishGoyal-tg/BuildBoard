@@ -42,14 +42,16 @@ router.get('/me', requireAuth, async (req, res, next) => {
     }
 
     const productIds = rows.map((r) => r.id)
-    const [criteriaRows] = await database.query(
-      'SELECT product_id, criteria_type, criteria_value FROM product_target_criteria WHERE product_id IN (?)',
-      [productIds],
-    )
-    const [stepsRows] = await database.query(
-      'SELECT product_id, step_order, instruction FROM product_test_steps WHERE product_id IN (?) ORDER BY step_order ASC',
-      [productIds],
-    )
+    const [[criteriaRows], [stepsRows]] = await Promise.all([
+      database.query(
+        'SELECT product_id, criteria_type, criteria_value FROM product_target_criteria WHERE product_id IN (?)',
+        [productIds],
+      ),
+      database.query(
+        'SELECT product_id, step_order, instruction FROM product_test_steps WHERE product_id IN (?) ORDER BY step_order ASC',
+        [productIds],
+      ),
+    ])
 
     const criteriaMap = new Map()
     for (const crow of criteriaRows) {
