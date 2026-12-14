@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runMigrations } from '../../utils/migrate.js'
+import { runMigrations, splitSqlStatements } from '../../utils/migrate.js'
 
 test('Migration Status: throws clear error if information_schema.TABLES fails', async () => {
   const mockFailingPool = {
@@ -282,4 +282,27 @@ test('Migration Runner: duplicate key error (ER_DUP_KEYNAME) stops execution and
   )
 
   assert.equal(schemaMigrationsInserted, false, 'Duplicate key error must NOT record migration in schema_migrations')
+})
+
+test('Migration Parser: splits VIEW and DELIMITER // TRIGGER blocks without breaking BEGIN...END', () => {
+  const sampleSql = `
+    USE buildboard;
+    CREATE OR REPLACE VIEW vw_test AS SELECT id FROM products;
+    DROP TRIGGER IF EXISTS trg_test;
+    DELIMITER //
+    CREATE TRIGGER trg_test
+    BEFORE INSERT ON product_enrollments
+    FOR EACH ROW
+    BEGIN
+      DECLARE v_count INT;
+      SELECT COUNT(*) INTO v_count FROM product_enrollments;
+    END //
+    DELIMITER ;
+  `
+
+  const statements = splitSqlStatements(sampleSql)
+  assert.equal(statements.length, 3)
+  assert.match(statements[0], /^CREATE OR REPLACE VIEW vw_test/i)
+  assert.match(statements[1], /^DROP TRIGGER IF EXISTS trg_test/i)
+  assert.match(statements[2], /^CREATE TRIGGER trg_test[\s\S]*DECLARE v_count INT;[\s\S]*END$/i)
 })
