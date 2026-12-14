@@ -16,6 +16,10 @@ import {
   verifyPasswordResetCode,
 } from 'firebase/auth'
 import { firebaseAuth, isFirebaseConfigured } from '../lib/firebase.js'
+import { checkAccountAvailabilityApi } from '../lib/api.js'
+import { getAuthErrorMessage, resolveSignInError } from '../utils/authErrors.js'
+
+export { getAuthErrorMessage }
 
 const AuthContext = createContext(null)
 export const useAuth = () => useContext(AuthContext)
@@ -60,33 +64,6 @@ function toAppUser(firebaseUser, databaseUser = null) {
     displayName: databaseUser?.displayName || firebaseUser.displayName || '',
     username: databaseUser?.username || '',
   }
-}
-
-function authError(code, fallback) {
-  const messages = {
-    'auth/email-already-in-use': 'An account already exists for this email. Try signing in instead.',
-    'auth/invalid-email': 'Enter a valid email address.',
-    'auth/invalid-credential': 'Email or password is incorrect.',
-    'auth/user-not-found': 'No account was found for this email.',
-    'auth/wrong-password': 'Email or password is incorrect.',
-    'auth/weak-password': 'Choose a stronger password with at least 8 characters.',
-    'auth/too-many-requests': 'Too many attempts. Wait a little and try again.',
-    'auth/network-request-failed': 'Could not reach Firebase. Check your internet connection and try again.',
-    'auth/operation-not-allowed': 'Email and password sign-in is not enabled for this Firebase project.',
-    'auth/email-not-verified': 'We sent a verification link. Verify your email, then sign in again.',
-    'auth/invalid-action-code': 'This password reset link is invalid or has expired. Please request a new one.',
-    'auth/expired-action-code': 'This password reset link has expired. Please request a new one.',
-    'auth/popup-closed-by-user': 'Sign-in cancelled. The Google popup was closed before completing.',
-    'auth/popup-blocked': 'Sign-in popup was blocked by your browser. Please allow popups for BuildBoard.',
-    'auth/account-exists-with-different-credential': 'An account already exists with this email address using another sign-in method.',
-    'auth/cancelled-popup-request': 'Only one popup request is allowed at a time.',
-  }
-
-  return messages[code] || fallback || 'Authentication failed. Please try again.'
-}
-
-export function getAuthErrorMessage(error) {
-  return authError(error?.code, error?.message)
 }
 
 export function AuthProvider({ children }) {
@@ -199,7 +176,12 @@ export function AuthProvider({ children }) {
     }
 
     await setPersistence(firebaseAuth, browserLocalPersistence)
-    const credential = await signInWithEmailAndPassword(firebaseAuth, email.trim(), password)
+    let credential
+    try {
+      credential = await signInWithEmailAndPassword(firebaseAuth, email.trim(), password)
+    } catch (error) {
+      throw await resolveSignInError(error, email.trim(), checkAccountAvailabilityApi)
+    }
     await credential.user.reload()
 
     if (!credential.user.emailVerified) {
@@ -317,7 +299,12 @@ export function AuthProvider({ children }) {
   const resendVerificationEmail = useCallback(async (email, password) => {
     if (!isFirebaseConfigured || !firebaseAuth) return
 
-    const credential = await signInWithEmailAndPassword(firebaseAuth, email.trim(), password)
+    let credential
+    try {
+      credential = await signInWithEmailAndPassword(firebaseAuth, email.trim(), password)
+    } catch (error) {
+      throw await resolveSignInError(error, email.trim(), checkAccountAvailabilityApi)
+    }
     try {
       if (credential.user.emailVerified) {
         throw new Error('This email is already verified. Sign in to continue.')

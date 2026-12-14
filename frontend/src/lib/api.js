@@ -45,6 +45,19 @@ export async function request(endpoint, options = {}) {
   return data
 }
 
+export async function checkAccountAvailabilityApi(email) {
+  const trimmed = (email || '').trim().toLowerCase()
+  if (!trimmed) return { exists: null }
+  try {
+    return await request('/api/auth/account-status', {
+      method: 'POST',
+      body: JSON.stringify({ email: trimmed }),
+    })
+  } catch {
+    return { exists: null }
+  }
+}
+
 export async function fetchUserProfile() {
   if (!isFirebaseConfigured || !firebaseAuth?.currentUser) {
     return { profile: null, updatedAt: null, isLocalDemo: true }
