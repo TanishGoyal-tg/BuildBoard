@@ -17,6 +17,8 @@ const MIGRATION_OBJECT_MAP = {
   '007_notifications.sql': { type: 'table', name: 'notifications' },
   '008_views_count.sql': { type: 'column', name: 'products.views_count' },
   '009_enrollment_limit.sql': { type: 'column', name: 'products.enrollment_limit' },
+  '010_media_files.sql': { type: 'table', name: 'media_files' },
+  '012_media_longblob.sql': { type: 'table', name: 'media_files' },
 }
 
 async function ensureMigrationTable(pool) {

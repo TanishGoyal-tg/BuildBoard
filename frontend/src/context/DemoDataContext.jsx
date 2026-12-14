@@ -82,6 +82,8 @@ function slugify(text) {
 export const DemoDataProvider = ({ children }) => {
   const { user, loading: authLoading } = useAuth()
   const userEmail = user?.email || null
+  const userUid = user?.uid || null
+  const isUserVerified = Boolean(user?.email && user?.emailVerified)
   const dispatch = useAppDispatch()
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState(null)
@@ -94,32 +96,74 @@ export const DemoDataProvider = ({ children }) => {
   const problemsInFlightRef = useRef(null)
 
   const loadServerProducts = useCallback(async () => {
-    if (productsInFlightRef.current) {
-      return productsInFlightRef.current
+    const requestKey = isUserVerified ? (userUid || userEmail.toLowerCase().trim()) : 'anon'
+
+    if (productsInFlightRef.current?.key === requestKey) {
+      return productsInFlightRef.current.promise
     }
     const pending = (async () => {
       try {
         setProductsLoading(true)
         setProductsError(null)
-        const res = await fetchProducts()
-        if (Array.isArray(res?.products)) {
-          const synced = res.products.map((p) => ({ ...p, isServerSynced: true }))
-          setServerProducts(synced)
-          return synced
+        const [catalogResult, ownedResult] = await Promise.allSettled([
+          fetchProducts(),
+          isUserVerified ? fetchProducts({ creator: 'me' }) : Promise.resolve(null),
+        ])
+
+        const catalogList =
+          catalogResult.status === 'fulfilled' && Array.isArray(catalogResult.value?.products)
+            ? catalogResult.value.products
+            : null
+        const ownedList =
+          ownedResult.status === 'fulfilled' && Array.isArray(ownedResult.value?.products)
+            ? ownedResult.value.products
+            : []
+
+        if (catalogList === null && ownedList.length === 0) {
+          if (catalogResult.status === 'rejected') {
+            throw catalogResult.reason
+          }
+          return []
         }
-        return []
+
+        const ownedById = new Map(ownedList.map((p) => [String(p.id), p]))
+        const seenIds = new Set()
+        const merged = []
+
+        for (const item of catalogList || []) {
+          const idKey = String(item.id)
+          seenIds.add(idKey)
+          const ownedMatch = ownedById.get(idKey)
+          merged.push(
+            ownedMatch
+              ? { ...item, ...ownedMatch, isOwner: true, isServerSynced: true }
+              : { ...item, isServerSynced: true },
+          )
+        }
+
+        for (const ownedItem of ownedList) {
+          const idKey = String(ownedItem.id)
+          if (!seenIds.has(idKey)) {
+            merged.unshift({ ...ownedItem, isOwner: true, isServerSynced: true })
+          }
+        }
+
+        setServerProducts(merged)
+        return merged
       } catch (err) {
         console.warn('[BuildBoard] Could not load products from API:', err.message)
         setProductsError(err.message)
         return []
       } finally {
         setProductsLoading(false)
-        productsInFlightRef.current = null
+        if (productsInFlightRef.current?.key === requestKey) {
+          productsInFlightRef.current = null
+        }
       }
     })()
-    productsInFlightRef.current = pending
+    productsInFlightRef.current = { key: requestKey, promise: pending }
     return pending
-  }, [])
+  }, [userUid, userEmail, isUserVerified])
 
   useEffect(() => {
     if (authLoading) return
@@ -1003,7 +1047,9 @@ export const DemoDataProvider = ({ children }) => {
     if (!productId || !userEmail) {
       return { success: false, error: 'User and product ID are required.' }
     }
-    const targetProduct = products.find((p) => p.id === productId || p.slug === productId)
+    const targetProduct = products.find(
+      (p) => String(p.id) === String(productId) || p.slug === productId,
+    )
     if (!targetProduct) {
       return { success: false, error: 'Product listing not found.' }
     }
@@ -1069,19 +1115,22 @@ export const DemoDataProvider = ({ children }) => {
     }
 
     // If product is synced with server, persist via API while preserving existing media/links unless explicitly changed
-    if (user?.email && user?.emailVerified && targetProduct.isServerSynced) {
+    const isRemoteProduct = Boolean(
+      targetProduct.isServerSynced || (!targetProduct.isLocalDemo && /^\d+$/.test(String(targetProduct.id))),
+    )
+    if (user?.email && user?.emailVerified && isRemoteProduct) {
       try {
         const nextGithubUrl = updatedFields.githubUrl !== undefined
-          ? (updatedFields.githubUrl || null)
+          ? (updatedFields.githubUrl?.trim() || null)
           : (targetProduct.githubUrl || null)
         const nextImageUrl = updatedFields.imageUrl !== undefined || updatedFields.image !== undefined
-          ? (updatedFields.imageUrl || updatedFields.image || null)
+          ? ((updatedFields.imageUrl || updatedFields.image || '').trim() || null)
           : (targetProduct.imageUrl || targetProduct.image || null)
         const nextGallery = Array.isArray(updatedFields.gallery)
           ? updatedFields.gallery
           : (Array.isArray(targetProduct.gallery) ? targetProduct.gallery : [])
         const nextVideoUrl = updatedFields.videoUrl !== undefined
-          ? (updatedFields.videoUrl || null)
+          ? (updatedFields.videoUrl?.trim() || null)
           : (targetProduct.videoUrl || null)
 
         const res = await updateProductListing(targetProduct.id, {
@@ -1106,10 +1155,13 @@ export const DemoDataProvider = ({ children }) => {
           const updatedRecord = {
             ...targetProduct,
             ...res.product,
-            enrollmentLimit,
+            enrollmentLimit: res.product.enrollmentLimit ?? enrollmentLimit,
+            isOwner: true,
             isServerSynced: true,
           }
-          setServerProducts((prev) => prev.map((p) => p.id === updatedRecord.id ? updatedRecord : p))
+          setServerProducts((prev) =>
+            prev.map((p) => (String(p.id) === String(updatedRecord.id) ? updatedRecord : p)),
+          )
           return { success: true, product: updatedRecord, isServerSynced: true }
         }
       } catch (err) {
@@ -1125,7 +1177,13 @@ export const DemoDataProvider = ({ children }) => {
       name,
       tagline,
       description,
+      stage: updatedFields.stage || targetProduct.stage,
       productUrl: prototypeUrl,
+      githubUrl: updatedFields.githubUrl !== undefined ? (updatedFields.githubUrl || '') : (targetProduct.githubUrl || ''),
+      imageUrl: updatedFields.imageUrl !== undefined ? (updatedFields.imageUrl || '') : (targetProduct.imageUrl || targetProduct.image || ''),
+      image: updatedFields.imageUrl !== undefined ? (updatedFields.imageUrl || '') : (targetProduct.image || targetProduct.imageUrl || ''),
+      gallery: Array.isArray(updatedFields.gallery) ? updatedFields.gallery : (targetProduct.gallery || []),
+      videoUrl: updatedFields.videoUrl !== undefined ? (updatedFields.videoUrl || '') : (targetProduct.videoUrl || ''),
       audience,
       categories,
       feedbackRequest,
@@ -1202,7 +1260,9 @@ export const DemoDataProvider = ({ children }) => {
     if (!productId || !userEmail) {
       return { success: false, error: 'User and product ID are required.' }
     }
-    const targetProduct = products.find((p) => p.id === productId || p.slug === productId)
+    const targetProduct = products.find(
+      (p) => String(p.id) === String(productId) || p.slug === productId,
+    )
     if (!targetProduct) {
       return { success: false, error: 'Product listing not found.' }
     }

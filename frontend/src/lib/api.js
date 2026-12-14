@@ -45,6 +45,19 @@ export async function request(endpoint, options = {}) {
   return data
 }
 
+export async function checkAccountAvailabilityApi(email) {
+  const trimmed = (email || '').trim().toLowerCase()
+  if (!trimmed) return { exists: null }
+  try {
+    return await request('/api/auth/account-status', {
+      method: 'POST',
+      body: JSON.stringify({ email: trimmed }),
+    })
+  } catch {
+    return { exists: null }
+  }
+}
+
 export async function fetchUserProfile() {
   if (!isFirebaseConfigured || !firebaseAuth?.currentUser) {
     return { profile: null, updatedAt: null, isLocalDemo: true }
@@ -157,6 +170,9 @@ const MEDIA_EXT_TO_MIME = {
   webp: 'image/webp',
   svg: 'image/svg+xml',
   gif: 'image/gif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
 }
 
 function resolveUploadContentType(file) {
@@ -169,16 +185,19 @@ function resolveUploadContentType(file) {
 
 export async function uploadMediaToApi(file) {
   const authHeaders = await getAuthHeader()
+  const contentType = resolveUploadContentType(file)
+  const isVideo = contentType.startsWith('video/')
+  const timeoutMs = isVideo ? 120000 : 45000
   const fileName = encodeURIComponent(file.name || 'media')
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
-  const timerId = controller ? setTimeout(() => controller.abort(), 45000) : null
+  const timerId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
 
   try {
     const response = await fetch(`${API_BASE_URL}/api/media`, {
       method: 'POST',
       headers: {
         ...authHeaders,
-        'Content-Type': resolveUploadContentType(file),
+        'Content-Type': contentType,
         'X-File-Name': fileName,
       },
       body: file,
@@ -192,7 +211,12 @@ export async function uploadMediaToApi(file) {
     return data
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw new Error('Image upload timed out after 45 seconds. Please retry or use a smaller image.', { cause: err })
+      throw new Error(
+        isVideo
+          ? 'Video upload timed out after 120 seconds. Please retry or use a smaller video.'
+          : 'Image upload timed out after 45 seconds. Please retry or use a smaller image.',
+        { cause: err },
+      )
     }
     throw err
   } finally {

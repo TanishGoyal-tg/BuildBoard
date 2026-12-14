@@ -1,9 +1,79 @@
 import { Router } from 'express'
 import { database } from '../config/database.js'
+import { firebaseAuth } from '../config/firebase.js'
 import { requireAuth } from '../middleware/requireAuth.js'
 import { generateUniqueUsername } from '../utils/username.js'
+import { validateAllowedFields } from '../utils/validation.js'
 
 const router = Router()
+
+const EMAIL_FORMAT_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+export async function resolveAccountAvailability(
+  email,
+  { firebaseAuthClient = firebaseAuth, db = database, timeoutMs = 2500 } = {},
+) {
+  const normalizedEmail = String(email || '').trim().toLowerCase()
+  if (!normalizedEmail) {
+    return { exists: null, source: 'invalid' }
+  }
+
+  const shouldSkipDefaultFirebaseInTest =
+    process.env.NODE_ENV === 'test' &&
+    firebaseAuthClient === firebaseAuth &&
+    !process.env.GOOGLE_APPLICATION_CREDENTIALS
+
+  if (!shouldSkipDefaultFirebaseInTest && firebaseAuthClient && typeof firebaseAuthClient.getUserByEmail === 'function') {
+    let timerId = null
+    try {
+      const userRecord = await Promise.race([
+        firebaseAuthClient.getUserByEmail(normalizedEmail).finally(() => {
+          if (timerId) clearTimeout(timerId)
+        }),
+        new Promise((_, reject) => {
+          timerId = setTimeout(() => reject(new Error('Firebase lookup timed out')), timeoutMs)
+        }),
+      ])
+      if (userRecord) {
+        return { exists: true, source: 'firebase' }
+      }
+    } catch (fbErr) {
+      if (fbErr?.code === 'auth/user-not-found') {
+        return { exists: false, source: 'firebase' }
+      }
+      // Fall back to MySQL check if Firebase Admin credentials are unavailable locally
+    }
+  }
+
+  try {
+    const [rows] = await db.execute(
+      'SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1',
+      [normalizedEmail],
+    )
+    return { exists: rows.length > 0, source: 'database' }
+  } catch {
+    return { exists: null, source: 'unavailable' }
+  }
+}
+
+router.post('/account-status', async (req, res, next) => {
+  try {
+    const fieldErr = validateAllowedFields(req.body, new Set(['email']), 'account status lookup')
+    if (fieldErr) {
+      return res.status(400).json({ error: fieldErr })
+    }
+
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : ''
+    if (!email || email.length > 320 || !EMAIL_FORMAT_REGEX.test(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address.' })
+    }
+
+    const result = await resolveAccountAvailability(email)
+    return res.json(result)
+  } catch (error) {
+    return next(error)
+  }
+})
 
 router.post('/me', requireAuth, async (req, res, next) => {
   try {

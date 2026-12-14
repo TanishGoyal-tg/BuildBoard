@@ -119,12 +119,13 @@ app.use(cors({
     return callback(new Error(`Origin ${origin} is not allowed by CORS.`))
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Authorization', 'Content-Type', 'X-Request-Id', 'X-File-Name'],
+  allowedHeaders: ['Authorization', 'Content-Type', 'X-Request-Id', 'X-File-Name', 'Range'],
+  exposedHeaders: ['Accept-Ranges', 'Content-Range', 'Content-Length'],
   credentials: true,
 }))
 
 // Request Body Limits
-app.use('/api/media', express.raw({ type: ['image/*', 'application/octet-stream'], limit: '10mb' }))
+app.use('/api/media', express.raw({ type: ['image/*', 'video/*', 'application/octet-stream'], limit: '50mb' }))
 app.use(express.json({ limit: '32kb' }))
 
 // Rate Limiters
@@ -224,6 +225,9 @@ app.use((error, req, res, _next) => {
 
   // Request Body Exceeds Limit (HTTP 413 Payload Too Large)
   if (error.status === 413 || error.type === 'entity.too.large') {
+    if (req?.originalUrl?.startsWith('/api/media')) {
+      return res.status(413).json({ error: 'Media file exceeds maximum allowed upload size of 50MB.' })
+    }
     return res.status(413).json({ error: 'Request payload exceeds 32KB limit.' })
   }
 

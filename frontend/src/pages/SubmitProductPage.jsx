@@ -312,9 +312,7 @@ export default function SubmitProductPage() {
               file: videoFile,
               userId,
               folder: 'videos',
-            }).catch((err) => {
-              console.warn('Video file upload skipped:', err)
-              return null
+              requireCloud: requireCloudMedia,
             })
           : Promise.resolve(null),
       ])
@@ -783,7 +781,7 @@ export default function SubmitProductPage() {
                         </h3>
                       </div>
                       <p className="mt-0.5 text-xs sm:text-sm text-[var(--text-subtle)]">
-                        Upload screenshots stored in BuildBoard Cloud Media DB (PNG, JPG, WebP, GIF, SVG up to 10MB) so every tester sees them across devices.
+                        Upload screenshots (up to 10MB) and demo videos (MP4, WebM, MOV up to 50MB) stored in BuildBoard Cloud Media DB so every tester sees them across devices.
                       </p>
                     </div>
                   </div>
@@ -803,7 +801,7 @@ export default function SubmitProductPage() {
                         <line x1="12" y1="16" x2="12.01" y2="16" />
                       </svg>
                       <div>
-                        <span className="font-semibold text-amber-600 dark:text-amber-400">Multi-User Media Notice:</span> Direct file uploads are stored in this device&apos;s browser IndexedDB for local preview. To ensure other testers across different devices and browsers can see your media, enter hosted public URLs (e.g., Cloudinary, Imgur, S3, or Firebase Storage).
+                        <span className="font-semibold text-amber-600 dark:text-amber-400">Cloud Media Sync:</span> Uploaded screenshots and demo videos are saved to BuildBoard Cloud Media DB for all users across devices. Local IndexedDB is only used for unauthenticated offline preview.
                       </div>
                     </div>
 

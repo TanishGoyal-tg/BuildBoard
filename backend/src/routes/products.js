@@ -562,7 +562,8 @@ router.post('/', requireAuth, async (req, res, next) => {
       `SELECT 
          p.*, 
          u.email AS creator_email, 
-         up.profile_data->>'$.displayName' AS maker_name
+         up.profile_data->>'$.displayName' AS maker_name,
+         up.profile_data->>'$.username' AS creator_username
        FROM products p
        JOIN users u ON u.id = p.creator_id
        LEFT JOIN user_profiles up ON up.user_id = p.creator_id
@@ -714,7 +715,8 @@ router.put('/:slugOrId', requireAuth, async (req, res, next) => {
       `SELECT 
          p.*, 
          u.email AS creator_email, 
-         up.profile_data->>'$.displayName' AS maker_name
+         up.profile_data->>'$.displayName' AS maker_name,
+         up.profile_data->>'$.username' AS creator_username
        FROM products p
        JOIN users u ON u.id = p.creator_id
        LEFT JOIN user_profiles up ON up.user_id = p.creator_id
