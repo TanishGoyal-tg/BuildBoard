@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router'
 import { MotionConfig, motion } from 'motion/react'
 import { useAuth } from '../context/AuthContext.jsx'
@@ -9,6 +9,7 @@ import {
   TARGET_INDUSTRIES,
   TARGET_TECHNOLOGIES,
 } from '../data/targetingOptions.js'
+import { fetchProduct } from '../lib/api.js'
 import Navbar from '../components/Navbar.jsx'
 import Footer from '../components/Footer.jsx'
 import ExportFeedbackMenu from '../components/ExportFeedbackMenu.jsx'
@@ -32,6 +33,13 @@ const FEEDBACK_CATEGORIES = [
   'UI',
   'Feature idea',
   'Other',
+]
+
+const PRODUCT_STAGES = [
+  'Concept / Mockup',
+  'Working prototype',
+  'Early beta',
+  'Live MVP',
 ]
 
 export default function BuilderDashboardPage() {
@@ -94,11 +102,16 @@ export default function BuilderDashboardPage() {
 
   // Listing Management & Edit State
   const [editingProduct, setEditingProduct] = useState(null)
+  const editingProductIdRef = useRef(null)
+  const [isLoadingEditDetails, setIsLoadingEditDetails] = useState(false)
+  const [isSavingEdit, setIsSavingEdit] = useState(false)
   const [editFormData, setEditFormData] = useState({
     name: '',
     tagline: '',
     description: '',
+    stage: 'Working prototype',
     prototypeUrl: '',
+    githubUrl: '',
     audience: '',
     categories: [],
     feedbackRequest: '',
@@ -107,6 +120,7 @@ export default function BuilderDashboardPage() {
     targetTechnologies: [],
     enrollmentLimit: '',
     imageUrl: '',
+    videoUrl: '',
   })
   const [editCoverFile, setEditCoverFile] = useState(null)
   const [editCoverPreview, setEditCoverPreview] = useState('')
@@ -122,13 +136,16 @@ export default function BuilderDashboardPage() {
     return null
   })
 
-  const handleStartEdit = (product) => {
+  const handleStartEdit = useCallback(async (product) => {
+    editingProductIdRef.current = String(product.id)
     setEditingProduct(product)
     setEditFormData({
       name: product.name || '',
       tagline: product.tagline || '',
       description: product.description || product.tagline || '',
+      stage: product.stage || 'Working prototype',
       prototypeUrl: product.productUrl || '',
+      githubUrl: product.githubUrl || '',
       audience: product.audience || '',
       categories: Array.isArray(product.categories) ? [...product.categories] : [],
       feedbackRequest: product.feedbackRequest || '',
@@ -137,13 +154,51 @@ export default function BuilderDashboardPage() {
       targetTechnologies: Array.isArray(product.targetTechnologies) ? [...product.targetTechnologies] : [],
       enrollmentLimit: product.enrollmentLimit !== null && product.enrollmentLimit !== undefined ? String(product.enrollmentLimit) : '',
       imageUrl: product.imageUrl || product.image || '',
+      videoUrl: product.videoUrl || '',
     })
     setEditCoverFile(null)
     setEditCoverPreview(product.imageUrl || product.image || '')
     setEditErrors({})
-  }
+
+    const isRemote = Boolean(product.isServerSynced || (!product.isLocalDemo && /^\d+$/.test(String(product.id))))
+    if (isRemote && !product.productUrl) {
+      setIsLoadingEditDetails(true)
+      try {
+        const res = await fetchProduct(product.id || product.slug)
+        const detailed = res?.product
+        if (detailed && editingProductIdRef.current === String(product.id)) {
+          setEditingProduct((prev) => (prev ? { ...prev, ...detailed, isServerSynced: true } : prev))
+          setEditFormData((prev) => ({
+            ...prev,
+            name: prev.name || detailed.name || '',
+            tagline: prev.tagline || detailed.tagline || '',
+            description: prev.description || detailed.description || detailed.tagline || '',
+            stage: detailed.stage || prev.stage || 'Working prototype',
+            prototypeUrl: prev.prototypeUrl || detailed.productUrl || '',
+            githubUrl: prev.githubUrl || detailed.githubUrl || '',
+            audience: prev.audience || detailed.audience || '',
+            feedbackRequest: prev.feedbackRequest || detailed.feedbackRequest || '',
+            imageUrl: prev.imageUrl || detailed.imageUrl || detailed.image || '',
+            videoUrl: prev.videoUrl || detailed.videoUrl || '',
+          }))
+          if (detailed.imageUrl || detailed.image) {
+            setEditCoverPreview((prev) => prev || detailed.imageUrl || detailed.image || '')
+          }
+          setEditErrors((prev) => ({ ...prev, prototypeUrl: undefined }))
+        }
+      } catch (err) {
+        console.warn('[BuildBoard] Failed to hydrate full product details for edit:', err.message)
+      } finally {
+        if (editingProductIdRef.current === String(product.id)) {
+          setIsLoadingEditDetails(false)
+        }
+      }
+    }
+  }, [])
 
   const handleCancelEdit = () => {
+    editingProductIdRef.current = null
+    setIsLoadingEditDetails(false)
     setEditingProduct(null)
     setEditCoverFile(null)
     setEditCoverPreview('')
@@ -230,16 +285,28 @@ export default function BuilderDashboardPage() {
     if (!user || !editingProduct) return
 
     const errors = {}
-    if (!editFormData.name.trim()) {
+    const trimmedName = editFormData.name.trim()
+    const trimmedTagline = editFormData.tagline.trim()
+    if (!trimmedName) {
       errors.name = 'Product name is required.'
+    } else if (trimmedName.length < 2 || trimmedName.length > 150) {
+      errors.name = 'Product name must be between 2 and 150 characters.'
     }
-    if (!editFormData.tagline.trim()) {
+    if (!trimmedTagline) {
       errors.tagline = 'Tagline or short description is required.'
+    } else if (trimmedTagline.length < 5 || trimmedTagline.length > 255) {
+      errors.tagline = 'Tagline must be between 5 and 255 characters.'
     }
     if (!editFormData.prototypeUrl.trim()) {
       errors.prototypeUrl = 'Working prototype URL is required.'
     } else if (!isValidUrl(editFormData.prototypeUrl)) {
       errors.prototypeUrl = 'Enter a valid URL including http:// or https://'
+    }
+    if (editFormData.githubUrl && editFormData.githubUrl.trim() && !isValidUrl(editFormData.githubUrl)) {
+      errors.githubUrl = 'GitHub URL must start with http:// or https://'
+    }
+    if (editFormData.videoUrl && editFormData.videoUrl.trim() && !isValidUrl(editFormData.videoUrl)) {
+      errors.videoUrl = 'Video URL must start with http:// or https://'
     }
     if (editFormData.categories.length === 0) {
       errors.categories = 'Select at least one category.'
@@ -265,6 +332,7 @@ export default function BuilderDashboardPage() {
     }
 
     if (Object.keys(errors).length > 0) {
+      errors.form = 'Please fix the highlighted fields above before saving.'
       setEditErrors(errors)
       return
     }
@@ -288,13 +356,23 @@ export default function BuilderDashboardPage() {
           }
         }
       } catch (uploadErr) {
-        setEditErrors({ imageUrl: uploadErr.message || 'Failed to upload image. Please try again.' })
+        setEditErrors({
+          imageUrl: uploadErr.message || 'Failed to upload image. Please try again.',
+          form: uploadErr.message || 'Failed to upload image. Please try again.',
+        })
         setIsSavingEditMedia(false)
         return
       }
       setIsSavingEditMedia(false)
-    } else if (nextImageUrl && !nextGallery.includes(nextImageUrl)) {
-      nextGallery = [nextImageUrl, ...nextGallery]
+    } else if (nextImageUrl) {
+      if (!nextGallery.includes(nextImageUrl)) {
+        nextGallery = [nextImageUrl, ...nextGallery]
+      }
+    } else {
+      const oldCover = editingProduct.imageUrl || editingProduct.image
+      if (oldCover) {
+        nextGallery = nextGallery.filter((item) => item !== oldCover)
+      }
     }
 
     const payload = {
@@ -304,22 +382,28 @@ export default function BuilderDashboardPage() {
       enrollmentLimit: editFormData.enrollmentLimit ? Number(editFormData.enrollmentLimit) : null,
     }
 
-    const res = await updateProduct(editingProduct.id, user.email, payload)
-    if (!res.success) {
-      setEditErrors({ form: res.error })
-      return
-    }
+    setIsSavingEdit(true)
+    try {
+      const res = await updateProduct(editingProduct.id, user.email, payload)
+      if (!res.success) {
+        setEditErrors({ form: res.error })
+        return
+      }
 
-    const savedName = editFormData.name
-    setEditingProduct(null)
-    setEditErrors({})
-    setActionNotice({
-      type: 'success',
-      message: res.isServerSynced
-        ? `Listing "${savedName}" updated successfully in the cloud.`
-        : `Listing "${savedName}" updated successfully on this device.`,
-    })
-    setTimeout(() => setActionNotice(null), 4000)
+      const savedName = editFormData.name.trim()
+      editingProductIdRef.current = null
+      setEditingProduct(null)
+      setEditErrors({})
+      setActionNotice({
+        type: 'success',
+        message: res.isServerSynced
+          ? `Listing "${savedName}" updated successfully in the cloud.`
+          : `Listing "${savedName}" updated successfully on this device.`,
+      })
+      setTimeout(() => setActionNotice(null), 4000)
+    } finally {
+      setIsSavingEdit(false)
+    }
   }
 
   const handleToggleEnrollment = async (productId, productName) => {
@@ -391,6 +475,24 @@ export default function BuilderDashboardPage() {
   const userProducts = useMemo(() => {
     return user ? getUserProducts(user.email) : []
   }, [user, getUserProducts])
+
+  // Auto-open Edit modal when navigated with ?edit=<productIdOrSlug>
+  useEffect(() => {
+    if (!user || userProducts.length === 0) return
+    const params = new URLSearchParams(location.search)
+    const editTarget = params.get('edit')
+    if (!editTarget) return
+    const match = userProducts.find(
+      (p) => String(p.id) === String(editTarget) || p.slug === editTarget,
+    )
+    if (match) {
+      const timerId = setTimeout(() => {
+        handleStartEdit(match)
+        navigate(location.pathname, { replace: true })
+      }, 0)
+      return () => clearTimeout(timerId)
+    }
+  }, [user, userProducts, location.search, location.pathname, navigate, handleStartEdit])
 
   useEffect(() => {
     if (!userProducts || userProducts.length === 0) return
@@ -1320,7 +1422,7 @@ export default function BuilderDashboardPage() {
                     type="url"
                     value={editFormData.prototypeUrl}
                     onChange={(e) => handleEditInputChange('prototypeUrl', e.target.value)}
-                    placeholder="https://myproduct.example"
+                    placeholder={isLoadingEditDetails ? 'Loading prototype URL…' : 'https://myproduct.example'}
                     className="mt-1.5 w-full rounded-xl border border-[var(--border-main)] bg-[var(--bg-page)] px-4 py-2.5 text-sm font-mono text-[var(--text-main)] outline-none focus:border-[#1f3a6b] focus:ring-2 focus:ring-[#1f3a6b]/20 dark:focus:border-[#dbbf95] dark:focus:ring-[#dbbf95]/20"
                   />
                   {editErrors.prototypeUrl && (
@@ -1328,6 +1430,49 @@ export default function BuilderDashboardPage() {
                       {editErrors.prototypeUrl}
                     </p>
                   )}
+                </div>
+
+                {/* Stage & GitHub Repository URL */}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="edit-stage" className="block text-sm font-bold uppercase tracking-wider text-[var(--text-main)]">
+                      Product Stage
+                    </label>
+                    <select
+                      id="edit-stage"
+                      value={editFormData.stage}
+                      onChange={(e) => handleEditInputChange('stage', e.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-[var(--border-main)] bg-[var(--bg-page)] px-4 py-2.5 text-sm text-[var(--text-main)] outline-none focus:border-[#1f3a6b] focus:ring-2 focus:ring-[#1f3a6b]/20 dark:focus:border-[#dbbf95] dark:focus:ring-[#dbbf95]/20 cursor-pointer"
+                    >
+                      {!PRODUCT_STAGES.includes(editFormData.stage) && editFormData.stage && (
+                        <option value={editFormData.stage}>{editFormData.stage}</option>
+                      )}
+                      {PRODUCT_STAGES.map((stageOption) => (
+                        <option key={stageOption} value={stageOption}>
+                          {stageOption}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="edit-githubUrl" className="block text-sm font-bold uppercase tracking-wider text-[var(--text-main)]">
+                      GitHub Repository <span className="text-xs font-normal text-[var(--text-subtle)]">(Optional)</span>
+                    </label>
+                    <input
+                      id="edit-githubUrl"
+                      type="url"
+                      value={editFormData.githubUrl}
+                      onChange={(e) => handleEditInputChange('githubUrl', e.target.value)}
+                      placeholder="https://github.com/owner/repo"
+                      className="mt-1.5 w-full rounded-xl border border-[var(--border-main)] bg-[var(--bg-page)] px-4 py-2.5 text-sm font-mono text-[var(--text-main)] outline-none focus:border-[#1f3a6b] focus:ring-2 focus:ring-[#1f3a6b]/20 dark:focus:border-[#dbbf95] dark:focus:ring-[#dbbf95]/20"
+                    />
+                    {editErrors.githubUrl && (
+                      <p className="mt-1 text-sm font-semibold text-rose-500">
+                        {editErrors.githubUrl}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 {/* Audience */}
@@ -1601,6 +1746,32 @@ export default function BuilderDashboardPage() {
                   )}
                 </div>
 
+                {/* Demo Video URL */}
+                <div>
+                  <label htmlFor="edit-videoUrl" className="block text-sm font-bold uppercase tracking-wider text-[var(--text-main)]">
+                    Demo Video URL <span className="text-xs font-normal text-[var(--text-subtle)]">(Optional)</span>
+                  </label>
+                  <input
+                    id="edit-videoUrl"
+                    type="url"
+                    value={editFormData.videoUrl}
+                    onChange={(e) => handleEditInputChange('videoUrl', e.target.value)}
+                    placeholder="https://... (MP4, WebM, Loom, or YouTube)"
+                    className="mt-1.5 w-full rounded-xl border border-[var(--border-main)] bg-[var(--bg-page)] px-4 py-2.5 text-xs font-mono text-[var(--text-main)] outline-none focus:border-[#1f3a6b] focus:ring-2 focus:ring-[#1f3a6b]/20 dark:focus:border-[#dbbf95] dark:focus:ring-[#dbbf95]/20"
+                  />
+                  {editErrors.videoUrl && (
+                    <p className="mt-1 text-sm font-semibold text-rose-500">
+                      {editErrors.videoUrl}
+                    </p>
+                  )}
+                </div>
+
+                {editErrors.form && (
+                  <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm font-semibold text-rose-500">
+                    {editErrors.form}
+                  </div>
+                )}
+
                 {/* Form Action Buttons */}
                 <div className="flex items-center justify-end gap-3 border-t border-[var(--border-main)] pt-5">
                   <button
@@ -1612,10 +1783,16 @@ export default function BuilderDashboardPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={isSavingEditMedia}
+                    disabled={isSavingEditMedia || isSavingEdit || isLoadingEditDetails}
                     className="min-h-[42px] rounded-full bg-[#1f3a6b] px-6 py-2 text-sm font-semibold text-white shadow-warm-xs hover:bg-[#182f56] dark:bg-[#dbbf95] dark:text-[#15203a] dark:hover:bg-[#ecdcc2] transition cursor-pointer disabled:opacity-60"
                   >
-                    Save listing changes
+                    {isSavingEditMedia
+                      ? 'Uploading media…'
+                      : isSavingEdit
+                        ? 'Saving changes…'
+                        : isLoadingEditDetails
+                          ? 'Loading details…'
+                          : 'Save listing changes'}
                   </button>
                 </div>
               </form>

@@ -159,6 +159,61 @@ test('Integration Test Suite (Disposable MySQL Container)', { skip: !shouldRun }
     const ownerRes = await api(`/api/products/${testProductSlug}`, { token: makerToken })
     assert.equal(ownerRes.status, 200)
     assert.equal(ownerRes.data?.product?.productUrl, 'https://staging.internal.corp/secret-prototype-demo')
+
+    // Maker creator=me catalog query returns unmasked productUrl for owner editing
+    const creatorListRes = await api('/api/products?creator=me', { token: makerToken })
+    assert.equal(creatorListRes.status, 200)
+    const ownedItem = creatorListRes.data?.products?.find((p) => String(p.id) === String(testProductId))
+    assert.ok(ownedItem)
+    assert.equal(ownedItem.isOwner, true)
+    assert.equal(ownedItem.productUrl, 'https://staging.internal.corp/secret-prototype-demo')
+
+    // Maker updates product details via PUT /api/products/:id
+    const updateRes = await api(`/api/products/${testProductId}`, {
+      method: 'PUT',
+      token: makerToken,
+      body: {
+        name: 'CI Secure Cloud Tool v2',
+        tagline: 'Updated developer tool for CI testing verification',
+        description: 'Updated comprehensive prototype testing verification.',
+        stage: 'Early beta',
+        audience: 'DevOps, QA & Backend Engineers',
+        feedbackRequest: 'Verify updated details and link gating.',
+        productUrl: 'https://staging.internal.corp/secret-prototype-demo-v2',
+        githubUrl: 'https://github.com/example/ci-tool-v2',
+        categories: ['Developer Tools', 'AI & Automation'],
+        targetRoles: ['Full Stack Developer'],
+        targetIndustries: ['Software Infrastructure'],
+        targetTechnologies: ['Node.js', 'MySQL'],
+        enrollmentLimit: 1,
+      },
+    })
+    assert.equal(updateRes.status, 200)
+    assert.equal(updateRes.data?.product?.name, 'CI Secure Cloud Tool v2')
+    assert.equal(updateRes.data?.product?.stage, 'Early beta')
+    assert.equal(updateRes.data?.product?.productUrl, 'https://staging.internal.corp/secret-prototype-demo-v2')
+
+    // Revert productUrl so downstream tests keep exact expected URL
+    const revertRes = await api(`/api/products/${testProductId}`, {
+      method: 'PUT',
+      token: makerToken,
+      body: {
+        name: 'CI Secure Cloud Tool',
+        tagline: 'Developer tool for CI testing verification',
+        description: 'Comprehensive prototype testing verification.',
+        stage: 'Working prototype',
+        audience: 'DevOps & Backend Engineers',
+        feedbackRequest: 'Verify that prototype link gating works correctly.',
+        productUrl: 'https://staging.internal.corp/secret-prototype-demo',
+        githubUrl: 'https://github.com/example/ci-tool',
+        categories: ['Developer Tools'],
+        targetRoles: ['Full Stack Developer'],
+        targetIndustries: ['Software Infrastructure'],
+        targetTechnologies: ['Node.js', 'MySQL'],
+        enrollmentLimit: 1,
+      },
+    })
+    assert.equal(revertRes.status, 200)
   })
 
   await t.test('3. Object-level ownership checks reject a different user', async () => {
