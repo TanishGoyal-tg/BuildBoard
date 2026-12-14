@@ -137,6 +137,10 @@ Run these scripts from either the root directory or targeted workspace:
 | `npm run build` | Compiles optimized frontend production bundle into `frontend/dist/` |
 | `npm run lint` | Runs ESLint checks across the codebase |
 | `npm run preview` | Previews the production build locally |
+| `npm --prefix frontend test` | Runs frontend unit tests using Node's native test runner |
+| `npm --prefix backend run check` | Runs Node syntax verification across backend modules |
+
+> **Backend unit tests on Windows PowerShell:** Set `$env:NODE_ENV='test'` before running `node --test backend/src/tests/unit/**/*.test.js`.
 
 ---
 
