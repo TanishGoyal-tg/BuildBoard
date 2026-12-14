@@ -1,11 +1,12 @@
-import { useState, lazy, Suspense } from 'react'
+import { useState, useCallback, lazy, Suspense } from 'react'
 import { Route, Routes, Navigate } from 'react-router'
 import { SpeedInsights } from '@vercel/speed-insights/react'
 import { Analytics } from '@vercel/analytics/react'
 import LandingPage from './pages/LandingPage.jsx'
 import SkipToContent from './components/SkipToContent.jsx'
-import OpeningIntro from './components/OpeningIntro.jsx'
 import ScrollToTop from './components/ScrollToTop.jsx'
+
+const OpeningIntro = lazy(() => import('./components/OpeningIntro.jsx'))
 
 const SignInPage = lazy(() => import('./pages/SignInPage.jsx'))
 const SignUpPage = lazy(() => import('./pages/SignUpPage.jsx'))
@@ -32,7 +33,24 @@ function PageFallback() {
 }
 
 function App() {
-  const [introActive, setIntroActive] = useState(true)
+  const [introActive, setIntroActive] = useState(() => {
+    try {
+      return typeof window !== 'undefined' &&
+        window.location.pathname === '/' &&
+        !sessionStorage.getItem('buildboard_intro_seen')
+    } catch {
+      return false
+    }
+  })
+
+  const handleIntroDone = useCallback(() => {
+    try {
+      sessionStorage.setItem('buildboard_intro_seen', '1')
+    } catch {
+      // Ignore storage failures
+    }
+    setIntroActive(false)
+  }, [])
 
   return (
     <>
@@ -40,7 +58,9 @@ function App() {
       <SpeedInsights />
       <Analytics />
       {introActive && (
-        <OpeningIntro onDone={() => setIntroActive(false)} />
+        <Suspense fallback={null}>
+          <OpeningIntro onDone={handleIntroDone} />
+        </Suspense>
       )}
       <div>
         <SkipToContent />

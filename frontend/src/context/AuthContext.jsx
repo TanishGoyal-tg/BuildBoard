@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
   GoogleAuthProvider,
   browserLocalPersistence,
@@ -104,7 +104,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(() => Boolean(isFirebaseConfigured && firebaseAuth))
   const [apiError, setApiError] = useState(null)
 
-  const retrySync = async () => {
+  const retrySync = useCallback(async () => {
     if (!firebaseAuth?.currentUser) return
     try {
       setLoading(true)
@@ -116,7 +116,7 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
     if (!isFirebaseConfigured || !firebaseAuth) return
@@ -133,7 +133,9 @@ export function AuthProvider({ children }) {
       }
 
       try {
-        await firebaseUser.reload()
+        if (!firebaseUser.emailVerified) {
+          await firebaseUser.reload()
+        }
         if (!firebaseUser.emailVerified) {
           if (active) {
             setUser(null)
@@ -174,7 +176,7 @@ export function AuthProvider({ children }) {
     }
   }, [])
 
-  const signIn = async (email, password) => {
+  const signIn = useCallback(async (email, password) => {
     if (!isFirebaseConfigured || !firebaseAuth) {
       if (!import.meta.env.DEV) {
         throw new Error('Authentication service is not configured. Demo authentication is disabled in production.')
@@ -223,9 +225,9 @@ export function AuthProvider({ children }) {
       setApiError(error.message || 'BuildBoard API is currently unreachable.')
       return appUser
     }
-  }
+  }, [])
 
-  const signUp = async (email, password, displayName = '') => {
+  const signUp = useCallback(async (email, password, displayName = '') => {
     const trimmedDisplayName = (displayName || '').trim()
     if (!isFirebaseConfigured || !firebaseAuth) {
       if (!import.meta.env.DEV) {
@@ -268,9 +270,9 @@ export function AuthProvider({ children }) {
     }
 
     return { email: credential.user.email || email.trim(), displayName: trimmedDisplayName }
-  }
+  }, [])
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = useCallback(async () => {
     if (!isFirebaseConfigured || !firebaseAuth) {
       if (!import.meta.env.DEV) {
         throw new Error('Authentication service is not configured. Demo authentication is disabled in production.')
@@ -310,9 +312,9 @@ export function AuthProvider({ children }) {
       setApiError(error.message || 'BuildBoard API is currently unreachable.')
       return appUser
     }
-  }
+  }, [])
 
-  const resendVerificationEmail = async (email, password) => {
+  const resendVerificationEmail = useCallback(async (email, password) => {
     if (!isFirebaseConfigured || !firebaseAuth) return
 
     const credential = await signInWithEmailAndPassword(firebaseAuth, email.trim(), password)
@@ -326,32 +328,32 @@ export function AuthProvider({ children }) {
     } finally {
       await firebaseSignOut(firebaseAuth)
     }
-  }
+  }, [])
 
-  const resetPassword = (email) => {
+  const resetPassword = useCallback((email) => {
     if (!isFirebaseConfigured || !firebaseAuth) return Promise.resolve()
     const cleanEmail = (email || '').trim()
     return sendPasswordResetEmail(firebaseAuth, cleanEmail, {
       url: `${window.location.origin}/reset-password`,
       handleCodeInApp: true,
     })
-  }
+  }, [])
 
-  const verifyResetCode = (code) => {
+  const verifyResetCode = useCallback((code) => {
     if (!isFirebaseConfigured || !firebaseAuth) {
       return Promise.reject(new Error('Firebase is not configured.'))
     }
     return verifyPasswordResetCode(firebaseAuth, (code || '').trim())
-  }
+  }, [])
 
-  const confirmReset = (code, newPassword) => {
+  const confirmReset = useCallback((code, newPassword) => {
     if (!isFirebaseConfigured || !firebaseAuth) {
       return Promise.reject(new Error('Firebase is not configured.'))
     }
     return confirmPasswordReset(firebaseAuth, (code || '').trim(), newPassword)
-  }
+  }, [])
 
-  const signOut = () => {
+  const signOut = useCallback(() => {
     if (!isFirebaseConfigured || !firebaseAuth) {
       setUser(null)
       try {
@@ -362,26 +364,42 @@ export function AuthProvider({ children }) {
       return Promise.resolve()
     }
     return firebaseSignOut(firebaseAuth)
-  }
+  }, [])
+
+  const contextValue = useMemo(
+    () => ({
+      user,
+      loading,
+      signIn,
+      signUp,
+      signInWithGoogle,
+      resendVerificationEmail,
+      resetPassword,
+      verifyResetCode,
+      confirmReset,
+      signOut,
+      isFirebaseConfigured,
+      apiError,
+      retrySync,
+    }),
+    [
+      user,
+      loading,
+      signIn,
+      signUp,
+      signInWithGoogle,
+      resendVerificationEmail,
+      resetPassword,
+      verifyResetCode,
+      confirmReset,
+      signOut,
+      apiError,
+      retrySync,
+    ],
+  )
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        signIn,
-        signUp,
-        signInWithGoogle,
-        resendVerificationEmail,
-        resetPassword,
-        verifyResetCode,
-        confirmReset,
-        signOut,
-        isFirebaseConfigured,
-        apiError,
-        retrySync,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   )

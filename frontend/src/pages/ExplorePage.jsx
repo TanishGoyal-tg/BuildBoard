@@ -43,6 +43,7 @@ function ProductCard({ product, index, matchInfo, viewMode = 'grid' }) {
               src={displayImage}
               alt={`${product.name} preview`}
               loading="lazy"
+              decoding="async"
               className="h-52 md:h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.03]"
             />
           ) : (
@@ -203,6 +204,7 @@ function ProductCard({ product, index, matchInfo, viewMode = 'grid' }) {
             src={displayImage}
             alt={`${product.name} preview`}
             loading="lazy"
+            decoding="async"
             className="h-52 w-full object-cover object-top transition duration-300 group-hover:scale-[1.02]"
           />
         ) : (

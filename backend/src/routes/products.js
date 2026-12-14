@@ -164,41 +164,44 @@ async function attachCriteriaAndSteps(products, userId = null, isCatalog = false
 
   const productIds = products.map((p) => p.id)
 
-  const [criteriaRows] = await database.query(
-    'SELECT product_id, criteria_type, criteria_value FROM product_target_criteria WHERE product_id IN (?)',
-    [productIds],
-  )
-
-  const [stepsRows] = await database.query(
-    'SELECT product_id, step_order, instruction FROM product_test_steps WHERE product_id IN (?) ORDER BY step_order ASC',
-    [productIds],
-  )
-
   const countsMap = new Map()
   const userEnrollmentMap = new Map()
 
-  try {
-    const [countRows] = await database.query(
-      'SELECT product_id, COUNT(*) AS count FROM product_enrollments WHERE product_id IN (?) GROUP BY product_id',
-      [productIds],
-    )
-    for (const r of countRows) {
-      countsMap.set(r.product_id, Number(r.count))
-    }
+  const ignoreMissingEnrollmentTable = (err) => {
+    if (err.code === 'ER_NO_SUCH_TABLE') return [[]]
+    throw err
+  }
 
-    if (userId) {
-      const [userEnrollmentRows] = await database.query(
-        'SELECT product_id, created_at FROM product_enrollments WHERE user_id = ? AND product_id IN (?)',
-        [userId, productIds],
+  const [[criteriaRows], [stepsRows], [countRows], [userEnrollmentRows]] = await Promise.all([
+    database.query(
+      'SELECT product_id, criteria_type, criteria_value FROM product_target_criteria WHERE product_id IN (?)',
+      [productIds],
+    ),
+    database.query(
+      'SELECT product_id, step_order, instruction FROM product_test_steps WHERE product_id IN (?) ORDER BY step_order ASC',
+      [productIds],
+    ),
+    database
+      .query(
+        'SELECT product_id, COUNT(*) AS count FROM product_enrollments WHERE product_id IN (?) GROUP BY product_id',
+        [productIds],
       )
-      for (const r of userEnrollmentRows) {
-        userEnrollmentMap.set(r.product_id, r.created_at)
-      }
-    }
-  } catch (err) {
-    if (err.code !== 'ER_NO_SUCH_TABLE') {
-      throw err
-    }
+      .catch(ignoreMissingEnrollmentTable),
+    userId
+      ? database
+          .query(
+            'SELECT product_id, created_at FROM product_enrollments WHERE user_id = ? AND product_id IN (?)',
+            [userId, productIds],
+          )
+          .catch(ignoreMissingEnrollmentTable)
+      : Promise.resolve([[]]),
+  ])
+
+  for (const r of countRows) {
+    countsMap.set(r.product_id, Number(r.count))
+  }
+  for (const r of userEnrollmentRows) {
+    userEnrollmentMap.set(r.product_id, r.created_at)
   }
 
   const criteriaMap = new Map()

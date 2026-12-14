@@ -80,7 +80,8 @@ function slugify(text) {
 }
 
 export const DemoDataProvider = ({ children }) => {
-  const { user } = useAuth()
+  const { user, loading: authLoading } = useAuth()
+  const userEmail = user?.email || null
   const dispatch = useAppDispatch()
   const [profileLoading, setProfileLoading] = useState(false)
   const [profileError, setProfileError] = useState(null)
@@ -89,52 +90,41 @@ export const DemoDataProvider = ({ children }) => {
   const [serverProducts, setServerProducts] = useState([])
   const [productsLoading, setProductsLoading] = useState(false)
   const [productsError, setProductsError] = useState(null)
+  const productsInFlightRef = useRef(null)
+  const problemsInFlightRef = useRef(null)
 
   const loadServerProducts = useCallback(async () => {
-    try {
-      setProductsLoading(true)
-      setProductsError(null)
-      const res = await fetchProducts()
-      if (Array.isArray(res?.products)) {
-        setServerProducts(res.products.map((p) => ({ ...p, isServerSynced: true })))
-      }
-    } catch (err) {
-      console.warn('[BuildBoard] Could not load products from API:', err.message)
-      setProductsError(err.message)
-    } finally {
-      setProductsLoading(false)
+    if (productsInFlightRef.current) {
+      return productsInFlightRef.current
     }
-  }, [])
-
-  useEffect(() => {
-    let active = true
-
-    async function initProducts() {
+    const pending = (async () => {
       try {
         setProductsLoading(true)
         setProductsError(null)
         const res = await fetchProducts()
-        if (active && Array.isArray(res?.products)) {
-          setServerProducts(res.products.map((p) => ({ ...p, isServerSynced: true })))
+        if (Array.isArray(res?.products)) {
+          const synced = res.products.map((p) => ({ ...p, isServerSynced: true }))
+          setServerProducts(synced)
+          return synced
         }
+        return []
       } catch (err) {
-        if (active) {
-          console.warn('[BuildBoard] Could not load products from API:', err.message)
-          setProductsError(err.message)
-        }
+        console.warn('[BuildBoard] Could not load products from API:', err.message)
+        setProductsError(err.message)
+        return []
       } finally {
-        if (active) {
-          setProductsLoading(false)
-        }
+        setProductsLoading(false)
+        productsInFlightRef.current = null
       }
-    }
+    })()
+    productsInFlightRef.current = pending
+    return pending
+  }, [])
 
-    initProducts()
-
-    return () => {
-      active = false
-    }
-  }, [user?.uid, user?.email])
+  useEffect(() => {
+    if (authLoading) return
+    loadServerProducts()
+  }, [authLoading, user?.uid, user?.email, loadServerProducts])
 
   // Custom products created on this device (in memory only; cloud MySQL is authoritative)
   const [customProducts, setCustomProducts] = useState([])
@@ -211,14 +201,14 @@ export const DemoDataProvider = ({ children }) => {
 
   // Synchronize authenticated user enrollments with MySQL cloud API
   const loadMyEnrollments = useCallback(async () => {
-    if (!user?.email) {
+    if (!userEmail) {
       setEnrollments({})
       return []
     }
     try {
       const res = await fetchMyEnrollments()
       if (Array.isArray(res?.enrollments)) {
-        const normalized = user.email.toLowerCase().trim()
+        const normalized = userEmail.toLowerCase().trim()
         const newEntries = {}
         for (const item of res.enrollments) {
           const enrolledAt = item.enrolledAt || new Date().toISOString()
@@ -236,18 +226,18 @@ export const DemoDataProvider = ({ children }) => {
       console.warn('[BuildBoard] Could not load user enrollments:', err.message)
     }
     return []
-  }, [user])
+  }, [userEmail])
 
   // Synchronize authenticated user feedback with MySQL cloud API
   const loadMyFeedback = useCallback(async () => {
-    if (!user?.email) {
+    if (!userEmail) {
       setFeedbackList([])
       return []
     }
     try {
       const res = await fetchMyFeedback()
       if (Array.isArray(res?.feedback)) {
-        const normalized = user.email.toLowerCase().trim()
+        const normalized = userEmail.toLowerCase().trim()
         const list = res.feedback.map((f) => ({
           ...f,
           userEmail: (f.userEmail || normalized).toLowerCase().trim(),
@@ -259,7 +249,7 @@ export const DemoDataProvider = ({ children }) => {
       console.warn('[BuildBoard] Could not load user feedback from cloud:', err.message)
     }
     return []
-  }, [user])
+  }, [userEmail])
 
   // Notifications state & synchronization
   const [notifications, setNotifications] = useState([])
@@ -342,53 +332,37 @@ export const DemoDataProvider = ({ children }) => {
     return () => clearInterval(interval)
   }, [user?.email, loadNotifications])
 
-  // Synchronize community problems with MySQL cloud API
+  // Synchronize community problems with MySQL cloud API (lazy-loaded on Problems routes)
   const loadServerProblems = useCallback(async (params = {}) => {
-    try {
-      setProblemsLoading(true)
-      setProblemsError(null)
-      const res = await fetchProblems(params)
-      if (Array.isArray(res?.problems)) {
-        setProblems(res.problems)
-        return res.problems
-      }
-    } catch (err) {
-      console.warn('[BuildBoard] Could not load problems from API:', err.message)
-      setProblemsError(err.message)
-    } finally {
-      setProblemsLoading(false)
+    const hasParams = params && Object.keys(params).length > 0
+    if (!hasParams && problemsInFlightRef.current) {
+      return problemsInFlightRef.current
     }
-    return []
-  }, [])
-
-  useEffect(() => {
-    let active = true
-
-    async function initProblems() {
+    const pending = (async () => {
       try {
         setProblemsLoading(true)
         setProblemsError(null)
-        const res = await fetchProblems()
-        if (active && Array.isArray(res?.problems)) {
+        const res = await fetchProblems(params)
+        if (Array.isArray(res?.problems)) {
           setProblems(res.problems)
+          return res.problems
         }
+        return []
       } catch (err) {
-        if (active) {
-          console.warn('[BuildBoard] Could not load problems from API:', err.message)
-          setProblemsError(err.message)
-        }
+        console.warn('[BuildBoard] Could not load problems from API:', err.message)
+        setProblemsError(err.message)
+        return []
       } finally {
-        if (active) {
-          setProblemsLoading(false)
+        setProblemsLoading(false)
+        if (!hasParams) {
+          problemsInFlightRef.current = null
         }
       }
+    })()
+    if (!hasParams) {
+      problemsInFlightRef.current = pending
     }
-
-    initProblems()
-
-    return () => {
-      active = false
-    }
+    return pending
   }, [])
 
   // Reminder dismissals mapping: key is "userEmail:productId", value is dismissal timestamp
@@ -688,7 +662,7 @@ export const DemoDataProvider = ({ children }) => {
     return { success: true }
   }
 
-  const isEnrolledInProduct = (productId, userEmail) => {
+  const isEnrolledInProduct = useCallback((productId, userEmail) => {
     if (!productId || !userEmail) return false
     const normalized = userEmail.toLowerCase().trim()
     const product = products.find((p) => p.id === productId || p.slug === productId)
@@ -696,14 +670,14 @@ export const DemoDataProvider = ({ children }) => {
     const key2 = product?.id ? `${normalized}:${product.id}` : null
     const key3 = product?.slug ? `${normalized}:${product.slug}` : null
     return Boolean(enrollments[key1] || (key2 && enrollments[key2]) || (key3 && enrollments[key3]))
-  }
+  }, [enrollments, products])
 
-  const getProductEnrollmentCount = (productId) => {
+  const getProductEnrollmentCount = useCallback((productId) => {
     if (!productId) return 0
     const product = products.find((p) => p.id === productId || p.slug === productId)
     const localCount = Object.keys(enrollments).filter((key) => key.endsWith(`:${productId}`) || (product?.id && key.endsWith(`:${product.id}`))).length
     return Math.max(localCount, product?.enrollmentCount || 0)
-  }
+  }, [enrollments, products])
 
   const getEnrollmentDate = useCallback((productId, userEmail) => {
     if (!productId || !userEmail) return null
@@ -715,14 +689,14 @@ export const DemoDataProvider = ({ children }) => {
     return enrollments[key1] || (key2 && enrollments[key2]) || (key3 && enrollments[key3]) || null
   }, [enrollments, products])
 
-  const dismissFeedbackReminder = (productId, userEmail) => {
+  const dismissFeedbackReminder = useCallback((productId, userEmail) => {
     if (!productId || !userEmail) return
     const key = `${userEmail.toLowerCase().trim()}:${productId}`
     setReminderDismissals((prev) => ({
       ...prev,
       [key]: new Date().toISOString(),
     }))
-  }
+  }, [])
 
   const isFeedbackReminderDismissed = useCallback((productId, userEmail) => {
     if (!productId || !userEmail) return false
@@ -1014,7 +988,7 @@ export const DemoDataProvider = ({ children }) => {
   }, [feedbackList, products, user])
 
   // --- User-specific queries for Builder Dashboard ---
-  const getUserProducts = (userEmail) => {
+  const getUserProducts = useCallback((userEmail) => {
     if (!userEmail) return []
     const normalized = userEmail.toLowerCase().trim()
     return products.filter((p) => {
@@ -1022,7 +996,7 @@ export const DemoDataProvider = ({ children }) => {
       if (!p.creatorEmail) return false
       return p.creatorEmail.toLowerCase().trim() === normalized
     })
-  }
+  }, [products])
 
   // --- Product Listing Management ---
   const updateProduct = async (productId, userEmail, updatedFields) => {
