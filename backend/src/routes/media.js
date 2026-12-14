@@ -13,6 +13,12 @@ export const ALLOWED_IMAGE_TYPES = new Set([
   'image/gif',
 ])
 
+export const ALLOWED_VIDEO_TYPES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+])
+
 const EXT_TO_MIME = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -20,19 +26,28 @@ const EXT_TO_MIME = {
   webp: 'image/webp',
   svg: 'image/svg+xml',
   gif: 'image/gif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
 }
 
-function inferImageMime(rawContentType, fileName = '') {
+function inferMediaMime(rawContentType, fileName = '') {
   let cleanType = (rawContentType || '').toLowerCase().split(';')[0].trim()
   if (cleanType === 'image/jpg') cleanType = 'image/jpeg'
-  if (cleanType && cleanType !== 'application/octet-stream' && ALLOWED_IMAGE_TYPES.has(cleanType)) {
+  if (
+    cleanType &&
+    cleanType !== 'application/octet-stream' &&
+    (ALLOWED_IMAGE_TYPES.has(cleanType) || ALLOWED_VIDEO_TYPES.has(cleanType))
+  ) {
     return cleanType
   }
   const ext = String(fileName).toLowerCase().split('.').pop()
   return EXT_TO_MIME[ext] || cleanType
 }
 
-export const MAX_MEDIA_SIZE = 10 * 1024 * 1024 // 10 MB
+export const MAX_IMAGE_SIZE = 10 * 1024 * 1024 // 10 MB
+export const MAX_VIDEO_SIZE = 50 * 1024 * 1024 // 50 MB
+export const MAX_MEDIA_SIZE = MAX_IMAGE_SIZE
 
 async function findUserId(firebaseUid) {
   try {
@@ -57,7 +72,7 @@ export async function ensureMediaTable() {
         file_name VARCHAR(255) NOT NULL,
         mime_type VARCHAR(100) NOT NULL,
         file_size INT UNSIGNED NOT NULL,
-        file_data MEDIUMBLOB NOT NULL,
+        file_data LONGBLOB NOT NULL,
         uploader_id BIGINT UNSIGNED DEFAULT NULL,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         KEY idx_media_uploader (uploader_id)
@@ -75,7 +90,7 @@ export async function ensureMediaTable() {
 ensureMediaTable().catch(() => {})
 
 // ----------------------------------------------------------------------
-// GET /api/media/:id (Serve binary image with high-performance caching)
+// GET /api/media/:id (Serve binary image/video with Range & caching support)
 // ----------------------------------------------------------------------
 router.get('/:id', async (req, res, next) => {
   try {
@@ -94,17 +109,62 @@ router.get('/:id', async (req, res, next) => {
     }
 
     const file = rows[0]
-    res.setHeader('Content-Type', file.mime_type || 'image/png')
-    res.setHeader('Content-Length', file.file_size || file.file_data.length)
+    const buffer = Buffer.isBuffer(file.file_data) ? file.file_data : Buffer.from(file.file_data || '')
+    const totalSize = buffer.length
+    const contentType = file.mime_type || 'application/octet-stream'
+
+    res.setHeader('Content-Type', contentType)
+    res.setHeader('Accept-Ranges', 'bytes')
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
-    return res.end(file.file_data)
+
+    const rangeHeader = req.headers?.range
+    if (rangeHeader && typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=') && totalSize > 0) {
+      const [rawStart, rawEnd] = rangeHeader.slice('bytes='.length).split(',')[0].trim().split('-')
+      let start
+      let end
+
+      if (rawStart === '') {
+        const suffixLen = Number(rawEnd)
+        if (!Number.isInteger(suffixLen) || suffixLen <= 0) {
+          res.setHeader('Content-Range', `bytes */${totalSize}`)
+          return res.status(416).end()
+        }
+        start = Math.max(0, totalSize - suffixLen)
+        end = totalSize - 1
+      } else {
+        start = Number(rawStart)
+        end = rawEnd === '' || rawEnd === undefined ? totalSize - 1 : Number(rawEnd)
+      }
+
+      if (
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        start < 0 ||
+        end < start ||
+        start >= totalSize
+      ) {
+        res.setHeader('Content-Range', `bytes */${totalSize}`)
+        return res.status(416).end()
+      }
+
+      const clampedEnd = Math.min(end, totalSize - 1)
+      const chunk = buffer.subarray(start, clampedEnd + 1)
+
+      res.status(206)
+      res.setHeader('Content-Range', `bytes ${start}-${clampedEnd}/${totalSize}`)
+      res.setHeader('Content-Length', chunk.length)
+      return res.end(chunk)
+    }
+
+    res.setHeader('Content-Length', file.file_size || totalSize)
+    return res.end(buffer)
   } catch (error) {
     return next(error)
   }
 })
 
 // ----------------------------------------------------------------------
-// POST /api/media (Native binary upload into TiDB with zero billing)
+// POST /api/media (Native binary image & video upload into MySQL / TiDB)
 // ----------------------------------------------------------------------
 router.post('/', requireAuth, async (req, res, next) => {
   try {
@@ -114,11 +174,7 @@ router.post('/', requireAuth, async (req, res, next) => {
     }
 
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-      return res.status(400).json({ error: 'No image data uploaded.' })
-    }
-
-    if (req.body.length > MAX_MEDIA_SIZE) {
-      return res.status(400).json({ error: 'Image exceeds maximum allowed size of 10MB.' })
+      return res.status(400).json({ error: 'No media data uploaded.' })
     }
 
     let rawName = req.headers['x-file-name'] || 'prototype_media'
@@ -129,10 +185,22 @@ router.post('/', requireAuth, async (req, res, next) => {
     }
     const sanitizedName = String(rawName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 200)
 
-    const mimeType = inferImageMime(req.headers['content-type'], sanitizedName)
-    if (!mimeType || !mimeType.startsWith('image/') || !ALLOWED_IMAGE_TYPES.has(mimeType)) {
+    const mimeType = inferMediaMime(req.headers['content-type'], sanitizedName)
+    const isImage = ALLOWED_IMAGE_TYPES.has(mimeType)
+    const isVideo = ALLOWED_VIDEO_TYPES.has(mimeType)
+
+    if (!mimeType || (!isImage && !isVideo)) {
       return res.status(400).json({
-        error: `Unsupported image format (${mimeType || 'unknown'}). Allowed: PNG, JPG, WebP, SVG, GIF.`,
+        error: `Unsupported media format (${mimeType || 'unknown'}). Allowed images: PNG, JPG, WebP, SVG, GIF. Allowed videos: MP4, WebM, MOV.`,
+      })
+    }
+
+    const maxAllowedSize = isVideo ? MAX_VIDEO_SIZE : MAX_IMAGE_SIZE
+    if (req.body.length > maxAllowedSize) {
+      return res.status(400).json({
+        error: isVideo
+          ? 'Video exceeds maximum allowed size of 50MB.'
+          : 'Image exceeds maximum allowed size of 10MB.',
       })
     }
 
@@ -152,6 +220,10 @@ router.post('/', requireAuth, async (req, res, next) => {
            VALUES (?, ?, ?, ?, ?, ?)`,
           [mediaId, sanitizedName, mimeType, req.body.length, req.body, uploaderId],
         )
+      } else if (dbErr.code === 'ER_DATA_TOO_LONG') {
+        return res.status(413).json({
+          error: 'Media file exceeds database storage capacity. Please upload a smaller file or apply migration 012.',
+        })
       } else {
         throw dbErr
       }

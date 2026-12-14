@@ -152,7 +152,8 @@ export async function uploadProductMedia({ file, userId = 'anonymous', folder = 
   // 2. Attempt Firebase Cloud Storage upload if configured
   if (isStorageConfigured && firebaseStorage) {
     try {
-      const isVideo = file.type?.startsWith('video/')
+      const effectiveType = getEffectiveMimeType(file)
+      const isVideo = effectiveType.startsWith('video/')
       const timeoutMs = isVideo ? CLOUD_VIDEO_TIMEOUT_MS : CLOUD_IMAGE_TIMEOUT_MS
       const sanitizedName = (file.name || 'media').replace(/[^a-zA-Z0-9._-]/g, '_')
       const storagePath = `products/${userId}/${folder}/${Date.now()}_${sanitizedName}`
@@ -160,7 +161,7 @@ export async function uploadProductMedia({ file, userId = 'anonymous', folder = 
 
       const snapshot = await withTimeout(
         uploadBytes(storageRef, file, {
-          contentType: file.type || 'application/octet-stream',
+          contentType: effectiveType || 'application/octet-stream',
         }),
         timeoutMs,
         'Cloud storage upload timed out'
@@ -191,7 +192,7 @@ export async function uploadProductMedia({ file, userId = 'anonymous', folder = 
   if (requireCloud) {
     throw new Error(
       lastCloudError?.message ||
-        'Could not upload media to BuildBoard Cloud. Please try again or paste a public image URL.'
+        'Could not upload media to BuildBoard Cloud. Please try again or paste a public media URL.'
     )
   }
 

@@ -270,7 +270,7 @@ CREATE TABLE IF NOT EXISTS media_files (
   file_name VARCHAR(255) NOT NULL,
   mime_type VARCHAR(100) NOT NULL,
   file_size INT UNSIGNED NOT NULL,
-  file_data MEDIUMBLOB NOT NULL,
+  file_data LONGBLOB NOT NULL,
   uploader_id BIGINT UNSIGNED DEFAULT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_media_uploader (uploader_id),

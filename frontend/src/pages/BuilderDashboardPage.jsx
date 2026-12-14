@@ -124,6 +124,8 @@ export default function BuilderDashboardPage() {
   })
   const [editCoverFile, setEditCoverFile] = useState(null)
   const [editCoverPreview, setEditCoverPreview] = useState('')
+  const [editVideoFile, setEditVideoFile] = useState(null)
+  const [editVideoPreview, setEditVideoPreview] = useState('')
   const [isSavingEditMedia, setIsSavingEditMedia] = useState(false)
   const [editErrors, setEditErrors] = useState({})
   const [actionNotice, setActionNotice] = useState(() => {
@@ -158,6 +160,8 @@ export default function BuilderDashboardPage() {
     })
     setEditCoverFile(null)
     setEditCoverPreview(product.imageUrl || product.image || '')
+    setEditVideoFile(null)
+    setEditVideoPreview(product.videoUrl || '')
     setEditErrors({})
 
     const isRemote = Boolean(product.isServerSynced || (!product.isLocalDemo && /^\d+$/.test(String(product.id))))
@@ -184,6 +188,9 @@ export default function BuilderDashboardPage() {
           if (detailed.imageUrl || detailed.image) {
             setEditCoverPreview((prev) => prev || detailed.imageUrl || detailed.image || '')
           }
+          if (detailed.videoUrl) {
+            setEditVideoPreview((prev) => prev || detailed.videoUrl || '')
+          }
           setEditErrors((prev) => ({ ...prev, prototypeUrl: undefined }))
         }
       } catch (err) {
@@ -202,6 +209,8 @@ export default function BuilderDashboardPage() {
     setEditingProduct(null)
     setEditCoverFile(null)
     setEditCoverPreview('')
+    setEditVideoFile(null)
+    setEditVideoPreview('')
     setEditErrors({})
   }
 
@@ -216,6 +225,25 @@ export default function BuilderDashboardPage() {
     setEditCoverFile(file)
     setEditCoverPreview(URL.createObjectURL(file))
     setEditErrors((prev) => ({ ...prev, imageUrl: undefined }))
+  }
+
+  const handleEditVideoFileChange = (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const validation = validateMediaFile(file)
+    if (!validation.valid) {
+      setEditErrors((prev) => ({ ...prev, videoUrl: validation.error }))
+      return
+    }
+    const lowerName = (file.name || '').toLowerCase()
+    const isVideo = file.type?.startsWith('video/') || /\.(mp4|webm|mov)$/.test(lowerName)
+    if (!isVideo) {
+      setEditErrors((prev) => ({ ...prev, videoUrl: 'Please select a video file (MP4, WebM, or MOV).' }))
+      return
+    }
+    setEditVideoFile(file)
+    setEditVideoPreview(URL.createObjectURL(file))
+    setEditErrors((prev) => ({ ...prev, videoUrl: undefined }))
   }
 
   useEffect(() => {
@@ -305,7 +333,7 @@ export default function BuilderDashboardPage() {
     if (editFormData.githubUrl && editFormData.githubUrl.trim() && !isValidUrl(editFormData.githubUrl)) {
       errors.githubUrl = 'GitHub URL must start with http:// or https://'
     }
-    if (editFormData.videoUrl && editFormData.videoUrl.trim() && !isValidUrl(editFormData.videoUrl)) {
+    if (editFormData.videoUrl && editFormData.videoUrl.trim() && !editVideoFile && !isValidUrl(editFormData.videoUrl)) {
       errors.videoUrl = 'Video URL must start with http:// or https://'
     }
     if (editFormData.categories.length === 0) {
@@ -375,10 +403,35 @@ export default function BuilderDashboardPage() {
       }
     }
 
+    let nextVideoUrl = (editFormData.videoUrl || '').trim()
+    if (editVideoFile) {
+      setIsSavingEditMedia(true)
+      try {
+        const savedVideo = await uploadProductMedia({
+          file: editVideoFile,
+          userId: user.uid || user.id || 'anonymous',
+          folder: 'videos',
+          requireCloud: Boolean(user?.email && user?.emailVerified),
+        })
+        if (savedVideo?.url) {
+          nextVideoUrl = savedVideo.url
+        }
+      } catch (uploadErr) {
+        setEditErrors({
+          videoUrl: uploadErr.message || 'Failed to upload video. Please try again.',
+          form: uploadErr.message || 'Failed to upload video. Please try again.',
+        })
+        setIsSavingEditMedia(false)
+        return
+      }
+      setIsSavingEditMedia(false)
+    }
+
     const payload = {
       ...editFormData,
       imageUrl: nextImageUrl,
       gallery: nextGallery,
+      videoUrl: nextVideoUrl,
       enrollmentLimit: editFormData.enrollmentLimit ? Number(editFormData.enrollmentLimit) : null,
     }
 
@@ -1746,19 +1799,53 @@ export default function BuilderDashboardPage() {
                   )}
                 </div>
 
-                {/* Demo Video URL */}
+                {/* Demo Video Upload / URL */}
                 <div>
                   <label htmlFor="edit-videoUrl" className="block text-sm font-bold uppercase tracking-wider text-[var(--text-main)]">
-                    Demo Video URL <span className="text-xs font-normal text-[var(--text-subtle)]">(Optional)</span>
+                    Demo Video Walkthrough <span className="text-xs font-normal text-[var(--text-subtle)]">(Upload or URL)</span>
                   </label>
-                  <input
-                    id="edit-videoUrl"
-                    type="url"
-                    value={editFormData.videoUrl}
-                    onChange={(e) => handleEditInputChange('videoUrl', e.target.value)}
-                    placeholder="https://... (MP4, WebM, Loom, or YouTube)"
-                    className="mt-1.5 w-full rounded-xl border border-[var(--border-main)] bg-[var(--bg-page)] px-4 py-2.5 text-xs font-mono text-[var(--text-main)] outline-none focus:border-[#1f3a6b] focus:ring-2 focus:ring-[#1f3a6b]/20 dark:focus:border-[#dbbf95] dark:focus:ring-[#dbbf95]/20"
-                  />
+                  <div className="mt-2 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        htmlFor="edit-video-file-upload"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-main)] bg-[var(--bg-page)] px-3 py-1.5 text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition"
+                      >
+                        {editVideoFile ? editVideoFile.name : 'Upload walkthrough video (MP4/WebM, max 50MB)'}
+                        <input
+                          id="edit-video-file-upload"
+                          type="file"
+                          accept="video/mp4,video/webm,video/quicktime"
+                          onChange={handleEditVideoFileChange}
+                          className="sr-only"
+                        />
+                      </label>
+                      {(editVideoPreview || editFormData.videoUrl) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditVideoFile(null)
+                            setEditVideoPreview('')
+                            handleEditInputChange('videoUrl', '')
+                          }}
+                          className="text-xs font-semibold text-rose-500 hover:underline cursor-pointer"
+                        >
+                          Remove video
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id="edit-videoUrl"
+                      type="url"
+                      value={editFormData.videoUrl}
+                      onChange={(e) => {
+                        setEditVideoFile(null)
+                        setEditVideoPreview(e.target.value)
+                        handleEditInputChange('videoUrl', e.target.value)
+                      }}
+                      placeholder="https://... (MP4, WebM, Loom, or YouTube)"
+                      className="w-full rounded-xl border border-[var(--border-main)] bg-[var(--bg-page)] px-4 py-2.5 text-xs font-mono text-[var(--text-main)] outline-none focus:border-[#1f3a6b] focus:ring-2 focus:ring-[#1f3a6b]/20 dark:focus:border-[#dbbf95] dark:focus:ring-[#dbbf95]/20"
+                    />
+                  </div>
                   {editErrors.videoUrl && (
                     <p className="mt-1 text-sm font-semibold text-rose-500">
                       {editErrors.videoUrl}
