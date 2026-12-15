@@ -116,6 +116,35 @@ test('Media API: uploads video/mp4 and video/webm and streams full and partial R
       body: Buffer.from('%PDF-1.4'),
     })
     assert.equal(badTypeRes.status, 400)
+
+    // Executable SVG XSS payload is rejected with 400
+    const xssSvgRes = await fetch(`${baseUrl}/api/media`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer valid-video-token',
+        'Content-Type': 'image/svg+xml',
+        'X-File-Name': 'evil.svg',
+      },
+      body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+    })
+    assert.equal(xssSvgRes.status, 400)
+
+    // Safe SVG uploads succeed and are served with strict CSP sandbox + nosniff
+    const safeSvgRes = await fetch(`${baseUrl}/api/media`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer valid-video-token',
+        'Content-Type': 'image/svg+xml',
+        'X-File-Name': 'logo.svg',
+      },
+      body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>'),
+    })
+    assert.equal(safeSvgRes.status, 201)
+    const safeSvgJson = await safeSvgRes.json()
+    const svgGetRes = await fetch(`${baseUrl}/api/media/${safeSvgJson.mediaId}`)
+    assert.equal(svgGetRes.status, 200)
+    assert.equal(svgGetRes.headers.get('x-content-type-options'), 'nosniff')
+    assert.match(svgGetRes.headers.get('content-security-policy') || '', /sandbox/i)
   } finally {
     database.execute = originalExecute
     resetTokenVerifierForTesting()

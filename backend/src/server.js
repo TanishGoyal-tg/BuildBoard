@@ -147,6 +147,24 @@ const authLimiter = rateLimit({
   message: { error: 'Too many authentication attempts. Please wait 15 minutes and try again.' },
 })
 
+const accountStatusLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS',
+  message: { error: 'Too many sign-in lookup attempts. Please wait 15 minutes and try again.' },
+})
+
+const mediaUploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS',
+  message: { error: 'Too many media uploads. Please slow down and try again shortly.' },
+})
+
 const mutationLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 300,
@@ -196,6 +214,7 @@ app.get('/api/health', async (_req, res) => {
 })
 
 // Rate-limited sensitive routes
+app.use('/api/auth/account-status', accountStatusLimiter)
 app.use('/api/auth', authLimiter, authRoutes)
 app.use('/api/profiles/check-username', authLimiter)
 app.use('/api/products/:slugOrId/view', viewLimiter)
@@ -208,13 +227,13 @@ app.use('/api/problems/:slugOrId/tester-signup', mutationLimiter)
 app.use('/api/problems/:slugOrId/comments', mutationLimiter)
 app.use('/api/problems/:slugOrId/solutions', mutationLimiter)
 
-app.use('/api/profiles', profileRoutes)
-app.use('/api/products', productRoutes)
+app.use('/api/profiles', mutationLimiter, profileRoutes)
+app.use('/api/products', mutationLimiter, productRoutes)
 app.use('/api/enrollments', enrollmentRoutes)
 app.use('/api/feedback', feedbackRoutes)
-app.use('/api/problems', problemsRoutes)
-app.use('/api/notifications', notificationRoutes)
-app.use('/api/media', mediaRoutes)
+app.use('/api/problems', mutationLimiter, problemsRoutes)
+app.use('/api/notifications', mutationLimiter, notificationRoutes)
+app.use('/api/media', mediaUploadLimiter, mediaRoutes)
 
 // Safe Structured Error Handler
 app.use((error, req, res, _next) => {

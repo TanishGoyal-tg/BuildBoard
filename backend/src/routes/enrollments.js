@@ -25,12 +25,11 @@ router.get('/me', requireAuth, async (req, res, next) => {
     const [rows] = await database.execute(
       `SELECT 
          p.*, 
-         u.email AS creator_email, 
          up.profile_data->>'$.displayName' AS maker_name,
+         up.profile_data->>'$.username' AS creator_username,
          pe.created_at AS enrolled_at
        FROM product_enrollments pe
        JOIN products p ON p.id = pe.product_id
-       JOIN users u ON u.id = p.creator_id
        LEFT JOIN user_profiles up ON up.user_id = p.creator_id
        WHERE pe.user_id = ?
        ORDER BY pe.created_at DESC`,
@@ -109,8 +108,8 @@ router.get('/me', requireAuth, async (req, res, next) => {
           enrollmentPaused: Boolean(row.enrollment_paused),
           createdAt: row.created_at,
           updatedAt: row.updated_at,
-          creatorEmail: row.creator_email,
-          maker: row.maker_name || row.creator_email.split('@')[0],
+          creatorUsername: row.creator_username || '',
+          maker: row.maker_name || row.creator_username || 'Builder',
           categories: criteria.category.length > 0 ? criteria.category : ['Other'],
           targetRoles: criteria.role,
           targetIndustries: criteria.industry,

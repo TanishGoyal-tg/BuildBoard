@@ -21,7 +21,8 @@ export async function resolveAccountAvailability(
   const shouldSkipDefaultFirebaseInTest =
     process.env.NODE_ENV === 'test' &&
     firebaseAuthClient === firebaseAuth &&
-    !process.env.GOOGLE_APPLICATION_CREDENTIALS
+    !process.env.GOOGLE_APPLICATION_CREDENTIALS &&
+    !process.env.FIREBASE_SERVICE_ACCOUNT_JSON
 
   if (!shouldSkipDefaultFirebaseInTest && firebaseAuthClient && typeof firebaseAuthClient.getUserByEmail === 'function') {
     let timerId = null
@@ -69,7 +70,8 @@ router.post('/account-status', async (req, res, next) => {
     }
 
     const result = await resolveAccountAvailability(email)
-    return res.json(result)
+    res.setHeader('Cache-Control', 'no-store')
+    return res.json({ exists: result.exists })
   } catch (error) {
     return next(error)
   }

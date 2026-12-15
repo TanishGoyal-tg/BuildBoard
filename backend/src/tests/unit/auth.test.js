@@ -108,8 +108,10 @@ test('Account Status Endpoint: POST /api/auth/account-status validates input and
       body: JSON.stringify({ email: 'uncreated@example.com' }),
     })
     assert.equal(missingRes.status, 200)
+    assert.equal(missingRes.headers.get('cache-control'), 'no-store')
     const missingJson = await missingRes.json()
     assert.equal(missingJson.exists, false)
+    assert.equal('source' in missingJson, false)
   } finally {
     database.execute = originalExecute
     await new Promise((resolve) => server.close(resolve))

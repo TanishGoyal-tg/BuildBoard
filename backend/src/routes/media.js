@@ -114,6 +114,8 @@ router.get('/:id', async (req, res, next) => {
     const contentType = file.mime_type || 'application/octet-stream'
 
     res.setHeader('Content-Type', contentType)
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Content-Security-Policy', "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; sandbox")
     res.setHeader('Accept-Ranges', 'bytes')
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
 
@@ -202,6 +204,15 @@ router.post('/', requireAuth, async (req, res, next) => {
           ? 'Video exceeds maximum allowed size of 50MB.'
           : 'Image exceeds maximum allowed size of 10MB.',
       })
+    }
+
+    if (mimeType === 'image/svg+xml') {
+      const svgText = req.body.toString('utf8')
+      if (/<script\b|<foreignObject\b|javascript:|vbscript:|\bon[a-z]+\s*=/i.test(svgText)) {
+        return res.status(400).json({
+          error: 'SVG file contains potentially unsafe scripts or event handlers and was rejected.',
+        })
+      }
     }
 
     const mediaId = `med_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`
